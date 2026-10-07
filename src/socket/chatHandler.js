@@ -1,9 +1,21 @@
 import chatServices from "../services/chatServices.js";
 import { receiveMessage } from "./emit/reieve_message.emit.js";
+import aiEngine from "../api/aiClient.js";
+
+let lastWarmupTime = 0;
+// 5m warmup
+const WARMUP_INTERVAL_MS = 5 * 60 * 1000;
 
 export default (io) => {
     io.on("connection", (socket) => {
         console.log("⚡ User connected:", socket.id);
+
+        const now = Date.now();
+        if (now - lastWarmupTime > WARMUP_INTERVAL_MS) {
+            lastWarmupTime = now;
+            console.log("Triggering AI Model warmup...")
+            aiEngine.warmup().catch(err => console.error("Warmup failed:", err));
+        }
 
         socket.on("send_message", async (data) => {
             try {
