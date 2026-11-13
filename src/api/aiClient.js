@@ -22,13 +22,13 @@ class AiEngine {
         }
     }
 
-    async askStream(q, name, sessionId, onData) {
+    async askStream(q, name, sessionId, role, onData) {
         try {
-            console.log(`Session ID is ${sessionId}`)
+            console.log(`Session ID is ${sessionId} and role is ${role} and name is ${name}`)
             const response = await fetch(`${pythonEngineUrl}/api/chat/stream`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ question: q, name: name, session_id: sessionId })
+                body: JSON.stringify({ question: q, name: name, session_id: sessionId, user_role: role })
             });
 
             if (!response.body) throw new Error("No response body");

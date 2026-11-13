@@ -1,7 +1,9 @@
-import chatController from "../controllers/chatController.js"
-import auth from "../middlewares/auth.js";
+import chatController from "../controllers/chatController.js";
+import { authHttp } from "../middlewares/auth.js";
 
-module.exports = (app) => {
-    app.post('/logs/', chatController.chatHandleClient);
-}
+export default (app) => {
+    app.post('/logs/', authHttp, chatController.chatHandleClient);
+    app.get('/api/chat/export/:exportId', authHttp, chatController.exports);
+};
+
 

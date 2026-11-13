@@ -35,11 +35,12 @@ export default (io) => {
 
         socket.on("user_ask", async (data) => {
             try {
-                const { question, username } = data;
+                const { question, username, sessionid, groupname } = data;
                 console.log("Data (stream) yang diterima backend:", data);
                 const finalName = socket.session?.usersNames || username || 'User';
-                const sessionId = socket.session?.session_id;
-                await chatServices.chatProcessStream(socket.id, question, finalName, sessionId);
+                const sessionId = socket.session?.session_id || sessionid || '00000000';
+                const role = socket.session?.groupNames || groupname || 'users';
+                await chatServices.chatProcessStream(socket.id, question, finalName, sessionId, role);
             } catch (error) {
                 console.error("Socket Error:", error);
                 socket.emit("ai_stream", {

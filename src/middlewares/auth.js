@@ -71,3 +71,70 @@ export default (io) => {
         }
     })
 }
+
+export const authHttp = async (req, res, next) => {
+    try {
+        // TODO: SEMENTARA (Hapus/comment blok ini nanti jika sudah selesai testing)
+        // Bypass autentikasi jika koneksi berasal dari localhost:5173
+        const origin = req.headers.origin;
+        if (origin && origin.includes('http://localhost:5173')) {
+            console.warn("[!] HTTP Auth Middleware: Mem-bypass pengecekan untuk localhost:5173");
+            req.session = { id: 'dummy_local_session', bypassed: true };
+            return next();
+        }
+
+        const cookieHeader = req.headers.cookie;
+        const sessionId = parseCookieHeaderFor(cookieHeader, SESSION_COOKIE_NAME);
+
+        if (!sessionId) {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication error: No session ID"
+            });
+        }
+
+        const sessionKey = `${SESSION_NAME}:${sessionId}`;
+        console.log("checking HTTP session:", sessionKey);
+
+        const type = await redisClient.type(sessionKey);
+
+        if (type === 'none') {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication error: Session expired or invalid"
+            });
+        }
+
+        let session = null;
+        if (type === 'string') {
+            session = await redisClient.get(sessionKey);
+        } else if (type === 'hash') {
+            session = await redisClient.hGetAll(sessionKey);
+        } else {
+            console.error(`Tipe data session di redis tidak dikenali: ${type}`);
+        }
+
+        if (session) {
+            try {
+                req.session =
+                    typeof session === 'string'
+                        ? JSON.parse(session)
+                        : session;
+            } catch {
+                req.sessionRaw = session;
+            }
+            return next();
+        } else {
+            return res.status(401).json({
+                success: false,
+                message: "Authentication error: Session data empty"
+            });
+        }
+    } catch (e) {
+        console.error("HTTP Auth Middleware Error:", e);
+        return res.status(500).json({
+            success: false,
+            message: "Authentication error: Server error"
+        });
+    }
+};

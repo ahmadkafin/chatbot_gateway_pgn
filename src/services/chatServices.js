@@ -16,11 +16,11 @@ class ChatServices {
         }
     }
 
-    async chatProcessStream(socketId, q, name, sessionId) {
+    async chatProcessStream(socketId, q, name, sessionId, role) {
         try {
             updateStatus(socketId, "Sedang menyiapkan jawaban");
             const io = getIO();
-            await aiEngine.askStream(q, name, sessionId, (eventData) => {
+            await aiEngine.askStream(q, name, sessionId, role, (eventData) => {
                 // eventData might have { type: 'tool_start' | 'token' | 'done', ... }
                 io.to(socketId).emit('ai_stream', eventData);
             });
