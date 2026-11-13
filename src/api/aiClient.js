@@ -59,17 +59,18 @@ class AiEngine {
         }
     }
 
-    async warmup() {
-        try {
-            const response = await axios.post(`${pythonEngineUrl}/api/chat/warmup`, {}, {
-                timeout: 30000,
-            });
-            console.info("Ollama warmup status: ", response.data);
-            return response.data;
-        } catch (e) {
-            console.warn("Warmup warning : ", e.message)
-        }
-    }
+    // Warmup dinonaktifkan (digantikan dengan pencatatan USERS_LOG)
+    // async warmup() {
+    //     try {
+    //         const response = await axios.post(`${pythonEngineUrl}/api/chat/warmup`, {}, {
+    //             timeout: 30000,
+    //         });
+    //         console.info("Ollama warmup status: ", response.data);
+    //         return response.data;
+    //     } catch (e) {
+    //         console.warn("Warmup warning : ", e.message)
+    //     }
+    // }
 }
 
 const aiEngine = new AiEngine();

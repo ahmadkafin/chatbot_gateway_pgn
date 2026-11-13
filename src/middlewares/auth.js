@@ -19,6 +19,7 @@ export default (io) => {
             const origin = socket.handshake.headers.origin;
             if (origin && origin.includes('http://localhost:5173')) {
                 console.warn("[!] Auth Middleware: Mem-bypass pengecekan untuk localhost:5173");
+                socket.sessionId = 'dummy_local_session';
                 socket.session = { id: 'dummy_local_session', bypassed: true };
                 return next();
             }
@@ -29,6 +30,8 @@ export default (io) => {
             if (!sessionId) {
                 return next(new Error("Authentication error: No session ID"));
             }
+
+            socket.sessionId = sessionId;
 
             const sessionKey = `${SESSION_NAME}:${sessionId}`;
             console.log("checking:", sessionKey);
@@ -79,6 +82,7 @@ export const authHttp = async (req, res, next) => {
         const origin = req.headers.origin;
         if (origin && origin.includes('http://localhost:5173')) {
             console.warn("[!] HTTP Auth Middleware: Mem-bypass pengecekan untuk localhost:5173");
+            req.sessionId = 'dummy_local_session';
             req.session = { id: 'dummy_local_session', bypassed: true };
             return next();
         }
@@ -92,6 +96,8 @@ export const authHttp = async (req, res, next) => {
                 message: "Authentication error: No session ID"
             });
         }
+
+        req.sessionId = sessionId;
 
         const sessionKey = `${SESSION_NAME}:${sessionId}`;
         console.log("checking HTTP session:", sessionKey);
