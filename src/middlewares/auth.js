@@ -2,6 +2,21 @@ import redisClient from '../config/redis.js';
 
 const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'digio_sessionID';
 const SESSION_NAME = process.env.SESSION_NAME || 'digio:sessions';
+const DUMMY_LOCAL_SESSION_ID = 'dummy_local_session';
+const DUMMY_LOCAL_SESSION = {
+    id: DUMMY_LOCAL_SESSION_ID,
+    session_id: DUMMY_LOCAL_SESSION_ID,
+    usrgpUsrId: 'dummy_local_user',
+    usersIdsss: 'dummy_local_user',
+    usersNames: 'Local Dev User',
+    groupNames: 'ADMINISTRATOR',
+    bypassed: true,
+};
+
+function isLocalhostOrigin(origin = '') {
+    if (!origin) return false;
+    return /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(String(origin).trim());
+}
 
 function parseCookieHeaderFor(cookieHeader = '', name) {
     if (!cookieHeader) return undefined;
@@ -15,12 +30,12 @@ export default (io) => {
     io.use(async (socket, next) => {
         try {
             // TODO: SEMENTARA (Hapus/comment blok ini nanti jika sudah selesai testing)
-            // Bypass autentikasi jika koneksi berasal dari localhost:5173
+            // Bypass autentikasi jika koneksi berasal dari localhost
             const origin = socket.handshake.headers.origin;
-            if (origin && origin.includes('http://localhost:5173')) {
-                console.warn("[!] Auth Middleware: Mem-bypass pengecekan untuk localhost:5173");
-                socket.sessionId = 'dummy_local_session';
-                socket.session = { id: 'dummy_local_session', bypassed: true };
+            if (isLocalhostOrigin(origin)) {
+                console.warn(`[!] Auth Middleware: Mem-bypass pengecekan untuk ${origin}`);
+                socket.sessionId = DUMMY_LOCAL_SESSION_ID;
+                socket.session = { ...DUMMY_LOCAL_SESSION };
                 return next();
             }
 
@@ -78,12 +93,12 @@ export default (io) => {
 export const authHttp = async (req, res, next) => {
     try {
         // TODO: SEMENTARA (Hapus/comment blok ini nanti jika sudah selesai testing)
-        // Bypass autentikasi jika koneksi berasal dari localhost:5173
+        // Bypass autentikasi jika koneksi berasal dari localhost
         const origin = req.headers.origin;
-        if (origin && origin.includes('http://localhost:5173')) {
-            console.warn("[!] HTTP Auth Middleware: Mem-bypass pengecekan untuk localhost:5173");
-            req.sessionId = 'dummy_local_session';
-            req.session = { id: 'dummy_local_session', bypassed: true };
+        if (isLocalhostOrigin(origin)) {
+            console.warn(`[!] HTTP Auth Middleware: Mem-bypass pengecekan untuk ${origin}`);
+            req.sessionId = DUMMY_LOCAL_SESSION_ID;
+            req.session = { ...DUMMY_LOCAL_SESSION };
             return next();
         }
 

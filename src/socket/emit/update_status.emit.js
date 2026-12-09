@@ -1,15 +1,11 @@
 /**
- * update status to send to client
+ * update status to send to conversation room
  */
+import { emitStatusToConversation } from './conversation.emit.js';
 
-import { getIO } from "../initSocket.js"
-
-export const updateStatus = (socketId, message) => {
-    const io = getIO();
-
-    io.to(socketId).emit("status", {
-        success: true,
-        message: message,
-        timestamps: new Date(),
-    })
-}
+export const updateStatus = (conversationId, message, meta = {}) => {
+    emitStatusToConversation(conversationId, {
+        message,
+        ...meta,
+    });
+};

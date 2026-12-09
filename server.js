@@ -4,7 +4,9 @@ import { Server } from 'socket.io';
 import chatHandler from './src/socket/chatHandler.js';
 import { initSocket } from './src/socket/initSocket.js';
 import auth from './src/middlewares/auth.js';
+import corsMiddleware from './src/middlewares/cors.js';
 import chatRoutes from './src/routes/chatRoutes.js';
+import { initPostgres } from './src/config/postgres.js';
 
 const app = express();
 const httpServer = createServer(app);
@@ -14,6 +16,7 @@ const httpServer = createServer(app);
 
 const PORT = 3008;
 
+app.use(corsMiddleware);
 app.use(express.json());
 
 app.get('/', (req, res) => {
@@ -21,6 +24,8 @@ app.get('/', (req, res) => {
 });
 
 chatRoutes(app);
+
+void initPostgres();
 
 const io = initSocket(httpServer);
 auth(io);

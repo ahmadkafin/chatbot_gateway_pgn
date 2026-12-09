@@ -1,6 +1,8 @@
-import { getIO } from "../initSocket.js"
+import { emitReceiveMessageToConversation } from './conversation.emit.js';
 
-export const receiveMessage = (socketId, answer) => {
-    const io = getIO();
-    io.to(socketId).emit("receive_message", { answer, timestamp: new Date() });
-}
+export const receiveMessage = (conversationId, answer, meta = {}) => {
+    emitReceiveMessageToConversation(conversationId, {
+        answer,
+        ...meta,
+    });
+};

@@ -4,7 +4,7 @@
   "main": "server.js",
   "type": "module",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "NODE_ENV=test node --test test/*.test.js",
     "dev": "nodemon server.js",
     "start": "node server.js",
     "pm2:start": "pm2 start ecosystem.config.cjs",
@@ -23,6 +23,7 @@
     "dotenv": "^17.4.2",
     "express": "^5.2.1",
     "moment": "^2.30.1",
+    "pg": "^8.23.1",
     "redis": "^6.2.1",
     "sequelize": "^6.37.8",
     "socket.io": "^4.8.3",

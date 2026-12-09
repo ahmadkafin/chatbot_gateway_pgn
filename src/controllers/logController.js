@@ -41,6 +41,11 @@ class LogController {
      */
     async recordFirstMessageLog({ session, sessionId, payload = {}, ipAddress }) {
         try {
+            if (session?.bypassed === true) {
+                console.log('[UsersLog] Mode bypass localhost aktif, lewati pencatatan log ke MSSQL.');
+                return { logged: false, reason: 'bypassed_localhost' };
+            }
+
             const resolvedSessionId =
                 sessionId ||
                 session?.session_id ||
