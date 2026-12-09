@@ -9,7 +9,7 @@ const DUMMY_LOCAL_SESSION = {
     usrgpUsrId: 'dummy_local_user',
     usersIdsss: 'dummy_local_user',
     usersNames: 'Local Dev User',
-    groupNames: 'ADMINISTRATOR',
+    groupNames: 'users',
     bypassed: true,
 };
 
