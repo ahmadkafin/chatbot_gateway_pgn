@@ -7,15 +7,23 @@ import {
     emitReceiveMessageToConversation,
 } from '../socket/emit/conversation.emit.js';
 import { isValidConversationId } from '../utils/identity.js';
+import {
+    DEFAULT_CLIENT_TYPE,
+    normalizeClientType,
+    sanitizeLocation,
+    extractNearbyAssets,
+} from '../utils/clientContext.js';
 import { GatewayError } from '../utils/gatewayError.js';
 import { logInfo, logError } from '../utils/logger.js';
 
 const TOKEN_TYPES = new Set(['token', 'chunk', 'delta', 'content', 'message']);
 const STATUS_TYPES = new Set(['tool_start', 'tool_end', 'tool', 'status', 'thinking', 'progress']);
+const META_TYPES = new Set(['nearby_assets', 'metadata', 'meta']);
 const DONE_TYPES = new Set(['done', 'complete', 'completed', 'final']);
 
 export function extractStreamEventInfo(eventData = {}) {
     const type = String(eventData?.type || '').toLowerCase();
+    const nearbyAssets = extractNearbyAssets(eventData);
 
     let tokenText = '';
     for (const key of ['content', 'token', 'delta', 'text', 'chunk', 'data']) {
@@ -38,6 +46,7 @@ export function extractStreamEventInfo(eventData = {}) {
             type,
             answer,
             meta: eventData,
+            ...(nearbyAssets !== undefined ? { nearbyAssets } : {}),
         };
     }
 
@@ -68,6 +77,15 @@ export function extractStreamEventInfo(eventData = {}) {
             type,
             statusMessage,
             tool,
+            ...(nearbyAssets !== undefined ? { nearbyAssets } : {}),
+        };
+    }
+
+    if (META_TYPES.has(type)) {
+        return {
+            kind: 'meta',
+            type,
+            ...(nearbyAssets !== undefined ? { nearbyAssets } : {}),
         };
     }
 
@@ -82,6 +100,7 @@ export function extractStreamEventInfo(eventData = {}) {
     return {
         kind: 'other',
         type,
+        ...(nearbyAssets !== undefined ? { nearbyAssets } : {}),
     };
 }
 
@@ -325,6 +344,8 @@ export class ChatServices {
         role = 'users',
         question,
         clientMessageId = null,
+        clientType = DEFAULT_CLIENT_TYPE,
+        location = undefined,
         onConversationReady = null,
     }) {
         if (!userId) {
@@ -333,6 +354,8 @@ export class ChatServices {
 
         const cleanQuestion = this._validateQuestion(question);
         const resolvedConversationId = this._resolveConversationId(conversationId);
+        const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
+        const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
 
         const runResult = await this.store.beginRun({
             conversationId: resolvedConversationId,
@@ -340,6 +363,7 @@ export class ChatServices {
             mode: 'stream',
             question: cleanQuestion,
             clientMessageId,
+            clientType: resolvedClientType,
         });
 
         if (typeof onConversationReady === 'function') {
@@ -367,6 +391,8 @@ export class ChatServices {
             question: cleanQuestion,
             username,
             role,
+            clientType: resolvedClientType,
+            location: sanitizedLocation,
         }).catch((err) => {
             logError('ChatServices', 'Unhandled error pada _executeStreamRun', {
                 conversation_id: resolvedConversationId,
@@ -385,14 +411,25 @@ export class ChatServices {
         };
     }
 
-    async _executeStreamRun({ conversationId, runId, question, username, role }) {
+    async _executeStreamRun({
+        conversationId,
+        runId,
+        question,
+        username,
+        role,
+        clientType = DEFAULT_CLIENT_TYPE,
+        location = undefined,
+    }) {
         let finalized = false;
         let streamQueue = Promise.resolve();
+        let latestNearbyAssets = undefined;
 
         logInfo('ChatServices', 'Memulai eksekusi stream orchestrator', {
             conversation_id: conversationId,
             run_id: runId,
             mode: 'stream',
+            client_type: clientType,
+            has_location: Boolean(location),
         });
 
         try {
@@ -408,104 +445,149 @@ export class ChatServices {
                 seq: initSeq,
             });
 
-            await this.aiEngine.askStream(question, username, conversationId, role, (eventData) => {
-                streamQueue = streamQueue.then(async () => {
-                    if (finalized) return;
+            await this.aiEngine.askStream(
+                question,
+                username,
+                conversationId,
+                role,
+                (eventData) => {
+                    streamQueue = streamQueue.then(async () => {
+                        if (finalized) return;
 
-                    const info = extractStreamEventInfo(eventData);
+                        const info = extractStreamEventInfo(eventData);
 
-                    if (info.kind === 'token') {
-                        const seq = this.store.recordStreamToken(conversationId, runId, info.tokenText);
-                        this.emitters.emitAiStreamToConversation(conversationId, eventData, {
-                            run_id: runId,
-                            seq,
-                        });
-                        return;
-                    }
-
-                    if (info.kind === 'tool_or_status') {
-                        const seq = await this.store.recordStatusUpdate(
-                            conversationId,
-                            runId,
-                            info.statusMessage,
-                            { tool: info.tool }
-                        );
-                        this.emitters.emitAiStreamToConversation(conversationId, eventData, {
-                            run_id: runId,
-                            seq,
-                        });
-                        if (info.statusMessage) {
-                            this.emitters.emitStatusToConversation(conversationId, {
-                                message: info.statusMessage,
-                                status: 'processing',
+                        if (info.kind === 'token') {
+                            const seq = this.store.recordStreamToken(conversationId, runId, info.tokenText);
+                            this.emitters.emitAiStreamToConversation(conversationId, eventData, {
                                 run_id: runId,
                                 seq,
                             });
+                            return;
                         }
-                        return;
-                    }
 
-                    if (info.kind === 'done') {
-                        finalized = true;
-                        const completed = await this.store.completeRun(conversationId, runId, {
-                            answer: info.answer,
-                            meta: info.meta,
-                        });
-                        this.emitters.emitAiStreamToConversation(
-                            conversationId,
-                            {
-                                ...eventData,
-                                message_id: completed?.assistantMessage?.id || null,
-                                answer: completed?.assistantMessage?.content || info.answer || '',
-                            },
-                            {
-                                run_id: runId,
-                                seq: completed?.seq ?? null,
+                        if (info.kind === 'tool_or_status') {
+                            if (info.nearbyAssets !== undefined) {
+                                latestNearbyAssets = info.nearbyAssets;
                             }
-                        );
-                        logInfo('ChatServices', 'Stream selesai (event done)', {
-                            conversation_id: conversationId,
-                            run_id: runId,
-                            seq: completed?.seq,
-                            message_id: completed?.assistantMessage?.id,
-                        });
-                        return;
-                    }
-
-                    if (info.kind === 'error') {
-                        finalized = true;
-                        const failed = await this.store.failRun(conversationId, runId, {
-                            errorMessage: info.message,
-                            errorCode: 'AI_ENGINE_ERROR',
-                        });
-                        this.emitters.emitAiStreamToConversation(
-                            conversationId,
-                            {
-                                ...eventData,
-                                type: 'error',
-                                code: 'AI_ENGINE_ERROR',
-                                message: info.message,
-                            },
-                            {
+                            const seq = await this.store.recordStatusUpdate(
+                                conversationId,
+                                runId,
+                                info.statusMessage,
+                                {
+                                    tool: info.tool,
+                                    ...(info.nearbyAssets !== undefined
+                                        ? { nearbyAssets: info.nearbyAssets }
+                                        : {}),
+                                }
+                            );
+                            this.emitters.emitAiStreamToConversation(conversationId, eventData, {
                                 run_id: runId,
-                                seq: failed?.seq ?? null,
+                                seq,
+                            });
+                            if (info.statusMessage) {
+                                this.emitters.emitStatusToConversation(conversationId, {
+                                    message: info.statusMessage,
+                                    status: 'processing',
+                                    run_id: runId,
+                                    seq,
+                                });
                             }
-                        );
-                        logError('ChatServices', 'Stream menerima event error dari AI Engine', {
-                            conversation_id: conversationId,
-                            run_id: runId,
-                            error: info.message,
-                        });
-                        return;
-                    }
+                            return;
+                        }
 
-                    const seq = this.store.recordStreamMetaEvent(conversationId, runId);
-                    this.emitters.emitAiStreamToConversation(conversationId, eventData, {
-                        run_id: runId,
-                        seq,
+                        if (info.kind === 'done') {
+                            finalized = true;
+                            const resolvedNearbyAssets =
+                                info.nearbyAssets !== undefined
+                                    ? info.nearbyAssets
+                                    : latestNearbyAssets;
+                            const doneMeta =
+                                info.meta && typeof info.meta === 'object'
+                                    ? {
+                                          ...info.meta,
+                                          ...(resolvedNearbyAssets !== undefined &&
+                                          info.meta.nearby_assets === undefined
+                                              ? { nearby_assets: resolvedNearbyAssets }
+                                              : {}),
+                                      }
+                                    : resolvedNearbyAssets !== undefined
+                                      ? { nearby_assets: resolvedNearbyAssets }
+                                      : null;
+
+                            const completed = await this.store.completeRun(conversationId, runId, {
+                                answer: info.answer,
+                                meta: doneMeta,
+                            });
+                            this.emitters.emitAiStreamToConversation(
+                                conversationId,
+                                {
+                                    ...eventData,
+                                    message_id: completed?.assistantMessage?.id || null,
+                                    answer: completed?.assistantMessage?.content || info.answer || '',
+                                    ...(resolvedNearbyAssets !== undefined &&
+                                    eventData?.nearby_assets === undefined
+                                        ? { nearby_assets: resolvedNearbyAssets }
+                                        : {}),
+                                },
+                                {
+                                    run_id: runId,
+                                    seq: completed?.seq ?? null,
+                                }
+                            );
+                            logInfo('ChatServices', 'Stream selesai (event done)', {
+                                conversation_id: conversationId,
+                                run_id: runId,
+                                seq: completed?.seq,
+                                message_id: completed?.assistantMessage?.id,
+                            });
+                            return;
+                        }
+
+                        if (info.kind === 'error') {
+                            finalized = true;
+                            const failed = await this.store.failRun(conversationId, runId, {
+                                errorMessage: info.message,
+                                errorCode: 'AI_ENGINE_ERROR',
+                            });
+                            this.emitters.emitAiStreamToConversation(
+                                conversationId,
+                                {
+                                    ...eventData,
+                                    type: 'error',
+                                    code: 'AI_ENGINE_ERROR',
+                                    message: info.message,
+                                },
+                                {
+                                    run_id: runId,
+                                    seq: failed?.seq ?? null,
+                                }
+                            );
+                            logError('ChatServices', 'Stream menerima event error dari AI Engine', {
+                                conversation_id: conversationId,
+                                run_id: runId,
+                                error: info.message,
+                            });
+                            return;
+                        }
+
+                        if (info.nearbyAssets !== undefined) {
+                            latestNearbyAssets = info.nearbyAssets;
+                        }
+                        const seq = this.store.recordStreamMetaEvent(
+                            conversationId,
+                            runId,
+                            info.nearbyAssets !== undefined
+                                ? { nearbyAssets: info.nearbyAssets }
+                                : {}
+                        );
+                        this.emitters.emitAiStreamToConversation(conversationId, eventData, {
+                            run_id: runId,
+                            seq,
+                        });
                     });
-                });
-            });
+                },
+                { clientType, location }
+            );
 
             await streamQueue;
 
@@ -513,7 +595,12 @@ export class ChatServices {
                 finalized = true;
                 const completed = await this.store.completeRun(conversationId, runId, {
                     answer: null,
-                    meta: { synthetic_done: true },
+                    meta: {
+                        synthetic_done: true,
+                        ...(latestNearbyAssets !== undefined
+                            ? { nearby_assets: latestNearbyAssets }
+                            : {}),
+                    },
                 });
                 this.emitters.emitAiStreamToConversation(
                     conversationId,
@@ -521,6 +608,9 @@ export class ChatServices {
                         type: 'done',
                         answer: completed?.assistantMessage?.content || '',
                         message_id: completed?.assistantMessage?.id || null,
+                        ...(latestNearbyAssets !== undefined
+                            ? { nearby_assets: latestNearbyAssets }
+                            : {}),
                     },
                     {
                         run_id: runId,
@@ -569,6 +659,8 @@ export class ChatServices {
         userId,
         question,
         clientMessageId = null,
+        clientType = DEFAULT_CLIENT_TYPE,
+        location = undefined,
         onConversationReady = null,
     }) {
         if (!userId) {
@@ -577,6 +669,8 @@ export class ChatServices {
 
         const cleanQuestion = this._validateQuestion(question);
         const resolvedConversationId = this._resolveConversationId(conversationId);
+        const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
+        const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
 
         const runResult = await this.store.beginRun({
             conversationId: resolvedConversationId,
@@ -584,6 +678,7 @@ export class ChatServices {
             mode: 'ask',
             question: cleanQuestion,
             clientMessageId,
+            clientType: resolvedClientType,
         });
 
         if (typeof onConversationReady === 'function') {
@@ -609,6 +704,8 @@ export class ChatServices {
             conversationId: resolvedConversationId,
             runId,
             question: cleanQuestion,
+            clientType: resolvedClientType,
+            location: sanitizedLocation,
         }).catch((err) => {
             logError('ChatServices', 'Unhandled error pada _executeAskRun', {
                 conversation_id: resolvedConversationId,
@@ -627,11 +724,19 @@ export class ChatServices {
         };
     }
 
-    async _executeAskRun({ conversationId, runId, question }) {
+    async _executeAskRun({
+        conversationId,
+        runId,
+        question,
+        clientType = DEFAULT_CLIENT_TYPE,
+        location = undefined,
+    }) {
         logInfo('ChatServices', 'Memulai eksekusi ask orchestrator', {
             conversation_id: conversationId,
             run_id: runId,
             mode: 'ask',
+            client_type: clientType,
+            has_location: Boolean(location),
         });
 
         try {
@@ -647,7 +752,7 @@ export class ChatServices {
                 seq: initSeq,
             });
 
-            const askResponse = await this.aiEngine.ask(question);
+            const askResponse = await this.aiEngine.ask(question, { clientType, location });
             const rawData = askResponse?.data;
             const answerText =
                 typeof rawData === 'string'
@@ -656,9 +761,20 @@ export class ChatServices {
                       ? rawData.answer
                       : JSON.stringify(rawData ?? '');
 
+            const nearbyAssets = extractNearbyAssets(rawData);
+            const askMeta =
+                rawData && typeof rawData === 'object'
+                    ? {
+                          ...rawData,
+                          ...(nearbyAssets !== undefined && rawData.nearby_assets === undefined
+                              ? { nearby_assets: nearbyAssets }
+                              : {}),
+                      }
+                    : null;
+
             const completed = await this.store.completeRun(conversationId, runId, {
                 answer: answerText,
-                meta: rawData && typeof rawData === 'object' ? rawData : null,
+                meta: askMeta,
             });
 
             this.emitters.emitReceiveMessageToConversation(conversationId, {
@@ -667,6 +783,7 @@ export class ChatServices {
                 run_id: runId,
                 seq: completed?.seq ?? null,
                 error: false,
+                ...(nearbyAssets !== undefined ? { nearby_assets: nearbyAssets } : {}),
             });
 
             logInfo('ChatServices', 'Ask orchestrator selesai', {

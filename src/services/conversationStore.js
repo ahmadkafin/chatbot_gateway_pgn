@@ -4,6 +4,7 @@ import defaultChatHistoryRepository, {
     DEFAULT_CONVERSATION_TITLE,
     generateConversationTitle,
 } from './chatHistoryRepository.js';
+import { DEFAULT_CLIENT_TYPE, normalizeClientType } from '../utils/clientContext.js';
 import { GatewayError } from '../utils/gatewayError.js';
 import { logInfo, logWarn, logError } from '../utils/logger.js';
 
@@ -217,6 +218,10 @@ export class ConversationStore {
 
         if (activeRun.partial_text && activeRun.partial_text.trim().length > 0) {
             assistantMessageId = crypto.randomUUID();
+            const interruptedMeta =
+                activeRun.nearby_assets !== undefined && activeRun.nearby_assets !== null
+                    ? { nearby_assets: activeRun.nearby_assets }
+                    : null;
             assistantMessage = {
                 id: assistantMessageId,
                 role: 'assistant',
@@ -224,6 +229,7 @@ export class ConversationStore {
                 created_at: now,
                 run_id: activeRun.run_id,
                 status: 'interrupted',
+                ...(interruptedMeta ? { meta: interruptedMeta } : {}),
             };
             conv.messages.push(assistantMessage);
             this._trimMessages(conv);
@@ -333,7 +339,14 @@ export class ConversationStore {
         }
     }
 
-    async beginRun({ conversationId, userId, mode, question, clientMessageId = null }) {
+    async beginRun({
+        conversationId,
+        userId,
+        mode,
+        question,
+        clientMessageId = null,
+        clientType = DEFAULT_CLIENT_TYPE,
+    }) {
         let conv = await this.getConversation(conversationId);
         if (!conv) {
             conv = await this.createConversation({
@@ -375,6 +388,7 @@ export class ConversationStore {
         const now = new Date().toISOString();
         const runId = crypto.randomUUID();
         const userMessageId = crypto.randomUUID();
+        const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
 
         const userMessage = {
             id: userMessageId,
@@ -383,6 +397,7 @@ export class ConversationStore {
             created_at: now,
             ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
             run_id: runId,
+            meta: { client_type: resolvedClientType },
         };
 
         conv.messages.push(userMessage);
@@ -408,11 +423,13 @@ export class ConversationStore {
         conv.active_run = {
             run_id: runId,
             mode,
+            client_type: resolvedClientType,
             client_message_id: clientMessageId || null,
             user_message_id: userMessageId,
             status: 'processing',
             current_status_message: null,
             partial_text: '',
+            nearby_assets: null,
             last_seq: 0,
             last_tool: null,
             started_at: now,
@@ -456,6 +473,9 @@ export class ConversationStore {
         }
         if (extra.tool) {
             conv.active_run.last_tool = extra.tool;
+        }
+        if (extra.nearbyAssets !== undefined) {
+            conv.active_run.nearby_assets = extra.nearbyAssets;
         }
         conv.updated_at = now;
 
@@ -506,8 +526,13 @@ export class ConversationStore {
             conv.active_run.current_status_message = extra.statusMessage;
             conv.current_status_message = extra.statusMessage;
         }
-
-        this._scheduleThrottledFlush(conv);
+        if (extra.nearbyAssets !== undefined) {
+            conv.active_run.nearby_assets = extra.nearbyAssets;
+            this._clearFlushTimer(conversationId);
+            void this._persistConversation(conv);
+        } else {
+            this._scheduleThrottledFlush(conv);
+        }
         return conv.active_run.last_seq;
     }
 
@@ -526,6 +551,18 @@ export class ConversationStore {
                 ? answer
                 : activeRun.partial_text || '';
 
+        let finalMeta = meta && typeof meta === 'object' ? { ...meta } : null;
+        if (
+            activeRun.nearby_assets !== undefined &&
+            activeRun.nearby_assets !== null &&
+            finalMeta?.nearby_assets === undefined
+        ) {
+            finalMeta = {
+                ...(finalMeta || {}),
+                nearby_assets: activeRun.nearby_assets,
+            };
+        }
+
         const assistantMessage = {
             id: crypto.randomUUID(),
             role: 'assistant',
@@ -533,7 +570,7 @@ export class ConversationStore {
             created_at: now,
             run_id: runId,
             status: 'completed',
-            ...(meta ? { meta } : {}),
+            ...(finalMeta ? { meta: finalMeta } : {}),
         };
 
         conv.messages.push(assistantMessage);
@@ -588,6 +625,10 @@ export class ConversationStore {
 
         if (activeRun.partial_text && activeRun.partial_text.trim().length > 0) {
             assistantMessageId = crypto.randomUUID();
+            const interruptedMeta =
+                activeRun.nearby_assets !== undefined && activeRun.nearby_assets !== null
+                    ? { nearby_assets: activeRun.nearby_assets }
+                    : null;
             assistantMessage = {
                 id: assistantMessageId,
                 role: 'assistant',
@@ -595,6 +636,7 @@ export class ConversationStore {
                 created_at: now,
                 run_id: runId,
                 status: 'interrupted',
+                ...(interruptedMeta ? { meta: interruptedMeta } : {}),
             };
             conv.messages.push(assistantMessage);
             this._trimMessages(conv);
@@ -668,11 +710,15 @@ export class ConversationStore {
             ? {
                   run_id: conv.active_run.run_id,
                   mode: conv.active_run.mode,
+                  ...(conv.active_run.client_type ? { client_type: conv.active_run.client_type } : {}),
                   client_message_id: conv.active_run.client_message_id,
                   user_message_id: conv.active_run.user_message_id,
                   status: conv.active_run.status,
                   current_status_message: conv.active_run.current_status_message,
                   partial_text: conv.active_run.partial_text,
+                  ...(conv.active_run.nearby_assets !== undefined && conv.active_run.nearby_assets !== null
+                      ? { nearby_assets: conv.active_run.nearby_assets }
+                      : {}),
                   last_seq: conv.active_run.last_seq,
                   last_tool: conv.active_run.last_tool,
                   started_at: conv.active_run.started_at,

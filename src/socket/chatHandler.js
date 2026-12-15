@@ -11,6 +11,10 @@ import {
     getSocketIdentity,
     isValidConversationId,
 } from '../utils/identity.js';
+import {
+    resolveSocketClientType,
+    resolveSocketClientContext,
+} from '../utils/clientContext.js';
 import { GatewayError, normalizeGatewayError } from '../utils/gatewayError.js';
 import { logInfo, logWarn, logError } from '../utils/logger.js';
 
@@ -112,11 +116,14 @@ export default (io, deps = {}) => {
     io.on('connection', (socket) => {
         socket.data.conversationIds = new Set();
         const initialIdentity = getSocketIdentity(socket);
+        const initialClientType = resolveSocketClientType(socket);
+        socket.data.clientType = initialClientType;
 
         logInfo('Socket', 'Klien terhubung', {
             socket_id: socket.id,
             user_id: initialIdentity.userId,
             auth_session_id: initialIdentity.authSessionId,
+            client_type: initialClientType,
         });
 
         const handshakeConvId =
@@ -177,6 +184,7 @@ export default (io, deps = {}) => {
             const clientMessageId = data?.client_message_id || data?.clientMessageId || null;
             const question = data?.question ?? data?.message;
             const identity = getSocketIdentity(socket, data);
+            const { clientType, location } = resolveSocketClientContext(socket, data);
 
             try {
                 const result = await services.submitStreamMessage({
@@ -186,6 +194,8 @@ export default (io, deps = {}) => {
                     role: identity.role,
                     question,
                     clientMessageId,
+                    clientType,
+                    location,
                     onConversationReady: async (resolvedConvId) => {
                         await joinRoomIfNeeded(socket, resolvedConvId);
                     },
@@ -208,6 +218,8 @@ export default (io, deps = {}) => {
                     user_id: identity.userId,
                     run_id: result.run_id,
                     deduplicated: result.deduplicated,
+                    client_type: clientType,
+                    has_location: Boolean(location),
                 });
             } catch (err) {
                 const gwErr = normalizeGatewayError(err);
@@ -239,6 +251,7 @@ export default (io, deps = {}) => {
             const clientMessageId = data?.client_message_id || data?.clientMessageId || null;
             const question = data?.message ?? data?.question;
             const identity = getSocketIdentity(socket, data);
+            const { clientType, location } = resolveSocketClientContext(socket, data);
 
             try {
                 const result = await services.submitAskMessage({
@@ -246,6 +259,8 @@ export default (io, deps = {}) => {
                     userId: identity.userId,
                     question,
                     clientMessageId,
+                    clientType,
+                    location,
                     onConversationReady: async (resolvedConvId) => {
                         await joinRoomIfNeeded(socket, resolvedConvId);
                     },
@@ -268,6 +283,8 @@ export default (io, deps = {}) => {
                     user_id: identity.userId,
                     run_id: result.run_id,
                     deduplicated: result.deduplicated,
+                    client_type: clientType,
+                    has_location: Boolean(location),
                 });
             } catch (err) {
                 const gwErr = normalizeGatewayError(err);

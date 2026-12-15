@@ -2,6 +2,7 @@ import 'dotenv/config';
 import axios from 'axios';
 import defaultChatServices from '../services/chatServices.js';
 import { getHttpIdentity } from '../utils/identity.js';
+import { resolveHttpClientContext } from '../utils/clientContext.js';
 import { normalizeGatewayError } from '../utils/gatewayError.js';
 import { logInfo, logWarn } from '../utils/logger.js';
 
@@ -14,12 +15,15 @@ export class ChatController {
         try {
             const { question, conversation_id, client_message_id } = req.body || {};
             const identity = getHttpIdentity(req);
+            const { clientType, location } = resolveHttpClientContext(req);
 
             const accepted = await this.chatServices.submitAskMessage({
                 conversationId: conversation_id || null,
                 userId: identity.userId,
                 question,
                 clientMessageId: client_message_id || null,
+                clientType,
+                location,
             });
 
             return res.status(202).json({

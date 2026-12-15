@@ -37,7 +37,15 @@ export function createConversationEmitters(resolveIO = getIO) {
 
     function emitReceiveMessageToConversation(
         conversationId,
-        { answer, message_id = null, run_id = null, seq = null, error = false, code = null } = {}
+        {
+            answer,
+            message_id = null,
+            run_id = null,
+            seq = null,
+            error = false,
+            code = null,
+            nearby_assets = undefined,
+        } = {}
     ) {
         const io = resolveIO();
         const room = getConversationRoom(conversationId);
@@ -49,6 +57,7 @@ export function createConversationEmitters(resolveIO = getIO) {
             answer,
             error,
             ...(code ? { code } : {}),
+            ...(nearby_assets !== undefined ? { nearby_assets } : {}),
             timestamp: new Date().toISOString(),
         });
     }
