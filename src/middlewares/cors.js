@@ -1,4 +1,4 @@
-function parseAllowedOrigins(rawOrigins) {
+export function parseAllowedOrigins(rawOrigins) {
     if (typeof rawOrigins !== 'string' || rawOrigins.trim() === '') {
         return [];
     }
@@ -8,7 +8,7 @@ function parseAllowedOrigins(rawOrigins) {
         .filter(Boolean);
 }
 
-function isOriginAllowed(origin, allowList) {
+export function isOriginAllowed(origin, allowList) {
     if (!origin || typeof origin !== 'string') {
         return false;
     }

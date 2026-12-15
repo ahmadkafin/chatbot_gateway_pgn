@@ -1,7 +1,10 @@
 import redisClient from '../config/redis.js';
+import { resolveUserIdentity } from '../utils/identity.js';
 
 const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'digio_sessionID';
 const SESSION_NAME = process.env.SESSION_NAME || 'digio:sessions';
+export const USER_NAME_COOKIE_NAME = 'ULFA_USER_NAME';
+
 const DUMMY_LOCAL_SESSION_ID = 'dummy_local_session';
 const DUMMY_LOCAL_SESSION = {
     id: DUMMY_LOCAL_SESSION_ID,
@@ -20,142 +23,243 @@ function isLocalhostOrigin(origin = '') {
 
 function parseCookieHeaderFor(cookieHeader = '', name) {
     if (!cookieHeader) return undefined;
-    return cookieHeader.split(';')
-        .map(s => s.trim())
-        .find(s => s.startsWith(name + '='))
+    return cookieHeader
+        .split(';')
+        .map((s) => s.trim())
+        .find((s) => s.startsWith(name + '='))
         ?.split('=')[1];
 }
 
-export default (io) => {
-    io.use(async (socket, next) => {
-        try {
-            // TODO: SEMENTARA (Hapus/comment blok ini nanti jika sudah selesai testing)
-            // Bypass autentikasi jika koneksi berasal dari localhost
-            const origin = socket.handshake.headers.origin;
-            if (isLocalhostOrigin(origin)) {
-                console.warn(`[!] Auth Middleware: Mem-bypass pengecekan untuk ${origin}`);
-                socket.sessionId = DUMMY_LOCAL_SESSION_ID;
-                socket.session = { ...DUMMY_LOCAL_SESSION };
-                return next();
-            }
+export function buildUserNameCookie(username, options = {}) {
+    const cleanName = String(username || '').trim() || 'User';
+    const sameSite = options.sameSite || process.env.USER_COOKIE_SAMESITE || 'Lax';
+    const secure = options.secure ?? process.env.USER_COOKIE_SECURE === 'true';
+    const domain = options.domain || process.env.USER_COOKIE_DOMAIN || '';
+    const path = options.path || '/';
 
-            const cookieHeader = socket.request.headers.cookie;
-            const sessionId = parseCookieHeaderFor(cookieHeader, SESSION_COOKIE_NAME);
+    const parts = [
+        `${USER_NAME_COOKIE_NAME}=${encodeURIComponent(cleanName)}`,
+        `Path=${path}`,
+        `SameSite=${sameSite}`,
+    ];
 
-            if (!sessionId) {
-                return next(new Error("Authentication error: No session ID"));
-            }
+    if (domain) {
+        parts.push(`Domain=${domain}`);
+    }
+    if (secure) {
+        parts.push('Secure');
+    }
 
-            socket.sessionId = sessionId;
-
-            const sessionKey = `${SESSION_NAME}:${sessionId}`;
-            console.log("checking:", sessionKey);
-
-            // Gunakan redisClient.type untuk mengetahui tipe data aslinya di Redis ('string', 'hash', dll)
-            // Ini lebih aman daripada menebak dari env SESSION_TYPE
-            const type = await redisClient.type(sessionKey);
-
-            if (type === 'none') {
-                return next(new Error("Authentication error: Session expired or invalid"));
-            }
-
-            let session = null;
-            if (type === 'string') {
-                session = await redisClient.get(sessionKey);
-            } else if (type === 'hash') {
-                session = await redisClient.hGetAll(sessionKey);
-            } else {
-                console.error(`Tipe data session di redis tidak dikenali: ${type}`);
-            }
-
-            if (session) {
-                try {
-                    socket.session =
-                        typeof session === 'string'
-                            ? JSON.parse(session)
-                            : session;
-                    // console.log(socket.session);
-                } catch {
-                    socket.sessionRaw = session;
-                }
-                return next();
-            } else {
-                return next(new Error("Authentication error: Session data empty"));
-            }
-
-        } catch (e) {
-            console.error("Auth Middleware Error:", e);
-            return next(new Error("Authentication error: Server error"));
-        }
-    })
+    return parts.join('; ');
 }
 
-export const authHttp = async (req, res, next) => {
+function appendSetCookieHeader(headers, cookieStr) {
+    if (!headers || !cookieStr) return;
+    const existing = headers['Set-Cookie'];
+    if (!existing) {
+        headers['Set-Cookie'] = cookieStr;
+        return;
+    }
+    if (Array.isArray(existing)) {
+        existing.push(cookieStr);
+        return;
+    }
+    headers['Set-Cookie'] = [existing, cookieStr];
+}
+
+function setResponseCookie(res, cookieStr) {
+    if (!res || !cookieStr) return;
+    if (typeof res.append === 'function') {
+        res.append('Set-Cookie', cookieStr);
+        return;
+    }
+    if (typeof res.getHeader === 'function' && typeof res.setHeader === 'function') {
+        const existing = res.getHeader('Set-Cookie');
+        if (!existing) {
+            res.setHeader('Set-Cookie', cookieStr);
+        } else if (Array.isArray(existing)) {
+            res.setHeader('Set-Cookie', [...existing, cookieStr]);
+        } else {
+            res.setHeader('Set-Cookie', [existing, cookieStr]);
+        }
+    }
+}
+
+async function resolveAuthFromHeaders({
+    origin,
+    cookieHeader,
+    redis = redisClient,
+    logPrefix = 'Auth Middleware',
+}) {
     try {
         // TODO: SEMENTARA (Hapus/comment blok ini nanti jika sudah selesai testing)
         // Bypass autentikasi jika koneksi berasal dari localhost
-        const origin = req.headers.origin;
         if (isLocalhostOrigin(origin)) {
-            console.warn(`[!] HTTP Auth Middleware: Mem-bypass pengecekan untuk ${origin}`);
-            req.sessionId = DUMMY_LOCAL_SESSION_ID;
-            req.session = { ...DUMMY_LOCAL_SESSION };
-            return next();
+            console.warn(`[!] ${logPrefix}: Mem-bypass pengecekan untuk ${origin}`);
+            const session = { ...DUMMY_LOCAL_SESSION };
+            return {
+                ok: true,
+                sessionId: DUMMY_LOCAL_SESSION_ID,
+                session,
+                sessionRaw: undefined,
+                username: resolveUserIdentity({
+                    session,
+                    sessionId: DUMMY_LOCAL_SESSION_ID,
+                }).username,
+            };
         }
 
-        const cookieHeader = req.headers.cookie;
         const sessionId = parseCookieHeaderFor(cookieHeader, SESSION_COOKIE_NAME);
-
         if (!sessionId) {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication error: No session ID"
-            });
+            return {
+                ok: false,
+                statusCode: 401,
+                message: 'Authentication error: No session ID',
+            };
         }
-
-        req.sessionId = sessionId;
 
         const sessionKey = `${SESSION_NAME}:${sessionId}`;
-        console.log("checking HTTP session:", sessionKey);
+        console.log('checking:', sessionKey);
 
-        const type = await redisClient.type(sessionKey);
-
+        // Gunakan redisClient.type untuk mengetahui tipe data aslinya di Redis ('string', 'hash', dll)
+        // Ini lebih aman daripada menebak dari env SESSION_TYPE
+        const type = await redis.type(sessionKey);
         if (type === 'none') {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication error: Session expired or invalid"
-            });
+            return {
+                ok: false,
+                statusCode: 401,
+                message: 'Authentication error: Session expired or invalid',
+            };
         }
 
-        let session = null;
+        let rawSession = null;
         if (type === 'string') {
-            session = await redisClient.get(sessionKey);
+            rawSession = await redis.get(sessionKey);
         } else if (type === 'hash') {
-            session = await redisClient.hGetAll(sessionKey);
+            rawSession = await redis.hGetAll(sessionKey);
         } else {
             console.error(`Tipe data session di redis tidak dikenali: ${type}`);
         }
 
-        if (session) {
-            try {
-                req.session =
-                    typeof session === 'string'
-                        ? JSON.parse(session)
-                        : session;
-            } catch {
-                req.sessionRaw = session;
-            }
-            return next();
-        } else {
-            return res.status(401).json({
-                success: false,
-                message: "Authentication error: Session data empty"
-            });
+        if (!rawSession) {
+            return {
+                ok: false,
+                statusCode: 401,
+                message: 'Authentication error: Session data empty',
+            };
         }
+
+        let session = null;
+        let sessionRaw = undefined;
+        try {
+            session = typeof rawSession === 'string' ? JSON.parse(rawSession) : rawSession;
+        } catch {
+            sessionRaw = rawSession;
+        }
+
+        const { username } = resolveUserIdentity({ session, sessionId });
+
+        return {
+            ok: true,
+            sessionId,
+            session,
+            sessionRaw,
+            username,
+        };
     } catch (e) {
-        console.error("HTTP Auth Middleware Error:", e);
-        return res.status(500).json({
-            success: false,
-            message: "Authentication error: Server error"
+        console.error(`${logPrefix} Error:`, e);
+        return {
+            ok: false,
+            statusCode: 500,
+            message: 'Authentication error: Server error',
+        };
+    }
+}
+
+export default (io, deps = {}) => {
+    const redis = deps.redis || redisClient;
+
+    if (io?.engine && typeof io.engine.use === 'function' && typeof io.engine.on === 'function') {
+        io.engine.use(async (req, _res, next) => {
+            if (req?._query?.sid) {
+                return next();
+            }
+
+            const result = await resolveAuthFromHeaders({
+                origin: req?.headers?.origin,
+                cookieHeader: req?.headers?.cookie,
+                redis,
+                logPrefix: 'Socket Engine Auth',
+            });
+
+            if (result.ok) {
+                req._authResolved = result;
+                req._ulfaUserName = result.username;
+            }
+
+            return next();
+        });
+
+        io.engine.on('initial_headers', (headers, req) => {
+            if (req?._ulfaUserName) {
+                appendSetCookieHeader(headers, buildUserNameCookie(req._ulfaUserName));
+            }
         });
     }
+
+    io.use(async (socket, next) => {
+        const result =
+            socket.request?._authResolved ||
+            (await resolveAuthFromHeaders({
+                origin: socket.handshake?.headers?.origin,
+                cookieHeader: socket.request?.headers?.cookie,
+                redis,
+                logPrefix: 'Auth Middleware',
+            }));
+
+        if (!result.ok) {
+            return next(new Error(result.message));
+        }
+
+        socket.sessionId = result.sessionId;
+        if (result.session !== null && result.session !== undefined) {
+            socket.session = result.session;
+        }
+        if (result.sessionRaw !== undefined) {
+            socket.sessionRaw = result.sessionRaw;
+        }
+
+        return next();
+    });
 };
+
+export function createAuthHttp(redis = redisClient) {
+    return async (req, res, next) => {
+        const result = await resolveAuthFromHeaders({
+            origin: req.headers?.origin,
+            cookieHeader: req.headers?.cookie,
+            redis,
+            logPrefix: 'HTTP Auth Middleware',
+        });
+
+        if (!result.ok) {
+            return res.status(result.statusCode).json({
+                success: false,
+                message: result.message,
+            });
+        }
+
+        req.sessionId = result.sessionId;
+        if (result.session !== null && result.session !== undefined) {
+            req.session = result.session;
+        }
+        if (result.sessionRaw !== undefined) {
+            req.sessionRaw = result.sessionRaw;
+        }
+
+        setResponseCookie(res, buildUserNameCookie(result.username));
+        return next();
+    };
+}
+
+export const authHttp = createAuthHttp(redisClient);
