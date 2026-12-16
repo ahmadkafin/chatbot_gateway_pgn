@@ -96,7 +96,12 @@ async function resolveAuthFromHeaders({
         // Bypass autentikasi jika koneksi berasal dari localhost
         if (isLocalhostOrigin(origin)) {
             console.warn(`[!] ${logPrefix}: Mem-bypass pengecekan untuk ${origin}`);
-            const session = { ...DUMMY_LOCAL_SESSION };
+            const localRole =
+                String(process.env.DUMMY_LOCAL_ROLE || '').trim() || DUMMY_LOCAL_SESSION.groupNames;
+            const session = {
+                ...DUMMY_LOCAL_SESSION,
+                groupNames: localRole,
+            };
             return {
                 ok: true,
                 sessionId: DUMMY_LOCAL_SESSION_ID,
@@ -263,3 +268,56 @@ export function createAuthHttp(redis = redisClient) {
 }
 
 export const authHttp = createAuthHttp(redisClient);
+
+/**
+ * Extract normalized lowercase roles strictly from session.groupNames.
+ * Supports single string, comma-separated string, or array of strings.
+ */
+export function extractSessionRoles(session) {
+    const raw = session?.groupNames;
+    if (!raw) return [];
+
+    if (Array.isArray(raw)) {
+        return raw
+            .flatMap((entry) => String(entry ?? '').split(','))
+            .map((item) => item.trim().toLowerCase())
+            .filter(Boolean);
+    }
+
+    if (typeof raw === 'string') {
+        return raw
+            .split(',')
+            .map((item) => item.trim().toLowerCase())
+            .filter(Boolean);
+    }
+
+    return [];
+}
+
+export function isAdministratorSession(session) {
+    return extractSessionRoles(session).includes('administrator');
+}
+
+export function createRequireAdmin() {
+    return (req, res, next) => {
+        if (!req?.session) {
+            return res.status(401).json({
+                success: false,
+                code: 'UNAUTHORIZED',
+                message: 'Authentication required',
+            });
+        }
+
+        if (!isAdministratorSession(req.session)) {
+            return res.status(403).json({
+                success: false,
+                code: 'FORBIDDEN',
+                message: 'Akses ditolak: hanya role administrator yang diizinkan.',
+            });
+        }
+
+        return next();
+    };
+}
+
+export const requireAdmin = createRequireAdmin();

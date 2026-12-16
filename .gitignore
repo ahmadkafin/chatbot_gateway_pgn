@@ -1,3 +1,5 @@
 node_modules
 .env
 logs/
+ADMIN_AI_CONFIG_API.md
+data/

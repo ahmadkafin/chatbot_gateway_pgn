@@ -6,6 +6,7 @@ import { initSocket } from './src/socket/initSocket.js';
 import auth from './src/middlewares/auth.js';
 import corsMiddleware from './src/middlewares/cors.js';
 import chatRoutes from './src/routes/chatRoutes.js';
+import adminAiConfigRoutes from './src/routes/adminAiConfigRoutes.js';
 import { initPostgres } from './src/config/postgres.js';
 
 const app = express();
@@ -24,6 +25,7 @@ app.get('/', (req, res) => {
 });
 
 chatRoutes(app);
+adminAiConfigRoutes(app);
 
 void initPostgres();
 

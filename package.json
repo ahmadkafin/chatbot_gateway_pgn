@@ -13,7 +13,8 @@
     "pm2:restart": "pm2 restart ecosystem.config.cjs",
     "pm2:logs": "pm2 logs chatbot_ulfa",
     "pm2:status": "pm2 status chatbot_ulfa",
-    "pm2:reload:prod": "pm2 reload ecosystem.config.cjs --env production"
+    "pm2:reload:prod": "pm2 reload ecosystem.config.cjs --env production",
+    "seed:ai-config": "node scripts/seedAiConfig.js"
   },
   "author": "ahmadkafin",
   "license": "ISC",
