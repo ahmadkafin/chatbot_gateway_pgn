@@ -1061,7 +1061,15 @@ test('resolveReloadConfigUrl fallback dan adminAiConfigRoutes wiring', () => {
     );
     assert.equal(
         resolveReloadConfigUrl({
+            ULFA_AI_URL: 'http://ulfa-ai-alt:8002/',
+            PYTHON_ENGINE_URL: 'http://ignored:8000',
+        }),
+        'http://ulfa-ai-alt:8002/internal/reload-config'
+    );
+    assert.equal(
+        resolveReloadConfigUrl({
             ULFA_AI_BASE_URL: 'http://ulfa-ai:8001///',
+            ULFA_AI_URL: 'http://ignored:8002',
             PYTHON_ENGINE_URL: 'http://ignored:8000',
         }),
         'http://ulfa-ai:8001/internal/reload-config'
@@ -1070,4 +1078,49 @@ test('resolveReloadConfigUrl fallback dan adminAiConfigRoutes wiring', () => {
     const app = express();
     adminAiConfigRoutes(app);
     assert.ok(app.router);
+});
+
+test('createAiConfigReloadNotifier sesuai kontrak ulfa-ai (200 JSON, tanpa secret, 401/403/503 non-blocking)', async () => {
+    // 1. 200 OK with JSON payload & omitted X-Internal-Secret when unset
+    let seenHeaders = null;
+    const notifierOk = createAiConfigReloadNotifier({
+        env: { ULFA_AI_URL: 'http://ulfa-ai.local:8000' },
+        fetchImpl: async (_url, init) => {
+            seenHeaders = init.headers;
+            return {
+                ok: true,
+                status: 200,
+                json: async () => ({
+                    success: true,
+                    source: 'postgres',
+                    tables_count: 8,
+                    roles_count: 3,
+                    reloaded_at: '2026-12-16T04:00:00Z',
+                }),
+            };
+        },
+    });
+    const okRes = await notifierOk.notifyReload('schema_updated');
+    assert.equal(seenHeaders['X-Internal-Secret'], undefined);
+    assert.equal(okRes.ok, true);
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.data.tables_count, 8);
+
+    // 2. Non-2xx (401, 403, 503) never throw and return ok=false with status
+    for (const status of [401, 403, 503]) {
+        const notifierErr = createAiConfigReloadNotifier({
+            env: {
+                ULFA_AI_BASE_URL: 'http://ulfa-ai.local:8000',
+                ULFA_AI_INTERNAL_SECRET: 'secret-1',
+            },
+            fetchImpl: async () => ({
+                ok: false,
+                status,
+                text: async () => JSON.stringify({ success: false, error: `HTTP ${status}` }),
+            }),
+        });
+        const errRes = await notifierErr.notifyReload('role_permissions_updated');
+        assert.equal(errRes.ok, false);
+        assert.equal(errRes.status, status);
+    }
 });
