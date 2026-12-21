@@ -17,7 +17,8 @@
     "seed:ai-config": "node scripts/seedAiConfig.js",
     "seed:customer-jargas": "node scripts/seedCustomerJargas.js",
     "seed:asset-pendukung": "node scripts/seedAssetPendukung.js",
-    "seed:pgasol-roles": "node scripts/seedPgasolRolePermissions.js"
+    "seed:pgasol-roles": "node scripts/seedPgasolRolePermissions.js",
+    "seed:sales-roles": "node scripts/seedSalesRolePermissions.js"
   },
   "author": "ahmadkafin",
   "license": "ISC",

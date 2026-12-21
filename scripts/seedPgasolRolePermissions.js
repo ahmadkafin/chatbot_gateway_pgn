@@ -87,7 +87,7 @@ export async function seedPgasolRolePermissions({
             const missingTableIds = allTableIds.filter((id) => !foundSet.has(id));
             if (missingTableIds.length > 0) {
                 throw new Error(
-                    `Seed PGASOL RBAC gagal: table_id tidak ditemukan atau sudah dihapus di ${tablesTable}: ${missingTableIds.join(', ')}`
+                    `Seed RBAC gagal: table_id tidak ditemukan atau sudah dihapus di ${tablesTable}: ${missingTableIds.join(', ')}`
                 );
             }
         }

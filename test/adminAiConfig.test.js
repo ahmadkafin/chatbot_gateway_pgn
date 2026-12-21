@@ -36,8 +36,15 @@ import {
     PGASOL_TABLE_IDS,
     PGASOL_ROLE_PERMISSIONS_SEED,
 } from '../src/data/pgasolRolePermissionsSeedData.js';
+import {
+    SALES_DEFAULT_ACTOR,
+    SALES_ROLE_NAMES,
+    SALES_TABLE_IDS,
+    SALES_ROLE_PERMISSIONS_SEED,
+} from '../src/data/salesRolePermissionsSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
 import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
+import { seedSalesRolePermissions } from '../scripts/seedSalesRolePermissions.js';
 
 function createMockRes() {
     const headers = {};
@@ -1151,6 +1158,82 @@ test('Seed data integrity & seedPgasolRolePermissions idempotency', async () => 
         assert.equal(role.allow_all, false);
         assert.equal(role.tables.length, 14);
         assert.equal(role.updated_by, PGASOL_DEFAULT_ACTOR);
+    }
+});
+
+test('Seed data integrity & seedSalesRolePermissions idempotency', async () => {
+    assert.equal(SALES_ROLE_NAMES.length, 18);
+    assert.equal(new Set(SALES_ROLE_NAMES).size, 18);
+    for (const roleName of SALES_ROLE_NAMES) {
+        assert.equal(normalizeAndValidateRoleName(roleName), roleName);
+    }
+
+    assert.equal(SALES_TABLE_IDS.length, 6);
+    assert.equal(new Set(SALES_TABLE_IDS).size, 6);
+    for (const tableId of SALES_TABLE_IDS) {
+        assert.equal(validateUuid(tableId, 'table_id'), tableId);
+    }
+
+    assert.equal(SALES_ROLE_PERMISSIONS_SEED.length, 18);
+    for (const entry of SALES_ROLE_PERMISSIONS_SEED) {
+        assert.equal(entry.allow_all, false);
+        assert.equal(entry.is_active, true);
+        assert.equal(entry.created_by, SALES_DEFAULT_ACTOR);
+        assert.equal(entry.updated_by, SALES_DEFAULT_ACTOR);
+        assert.equal(entry.table_ids.length, 6);
+    }
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Missing tables -> rejects and leaves permissions empty (rollback)
+    await assert.rejects(
+        () => seedSalesRolePermissions({ pool: fakePool, schema: 'public' }),
+        /table_id tidak ditemukan/
+    );
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Populate all 6 tables as non-deleted
+    const now = new Date().toISOString();
+    SALES_TABLE_IDS.forEach((id, idx) => {
+        fakePool.tables.push({
+            id,
+            table_name: `APP_PGN.pgn.sales_table_${idx + 1}`,
+            display_name: `Sales Table ${idx + 1}`,
+            description: `Description ${idx + 1}`,
+            required_group_by_cols: [],
+            is_active: true,
+            sort_order: idx + 1,
+            created_by: SALES_DEFAULT_ACTOR,
+            updated_by: SALES_DEFAULT_ACTOR,
+            created_at: now,
+            updated_at: now,
+            deleted_at: null,
+        });
+    });
+
+    // Run 1
+    const first = await seedSalesRolePermissions({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', roles: 18, permissions: 108 });
+    assert.equal(fakePool.permissions.length, 108);
+    for (const perm of fakePool.permissions) {
+        assert.equal(perm.allow_all, false);
+        assert.equal(perm.is_active, true);
+        assert.equal(perm.created_by, SALES_DEFAULT_ACTOR);
+        assert.equal(perm.updated_by, SALES_DEFAULT_ACTOR);
+    }
+
+    // Run 2 (idempotent upsert)
+    const second = await seedSalesRolePermissions({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', roles: 18, permissions: 108 });
+    assert.equal(fakePool.permissions.length, 108);
+
+    const repo = new AiConfigRepository({ pool: fakePool, schema: 'public' });
+    const roles = await repo.listRoles();
+    assert.equal(roles.length, 18);
+    for (const role of roles) {
+        assert.equal(role.allow_all, false);
+        assert.equal(role.tables.length, 6);
+        assert.equal(role.updated_by, SALES_DEFAULT_ACTOR);
     }
 });
 
