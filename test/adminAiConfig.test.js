@@ -22,6 +22,7 @@ import {
     validateColumnName,
     validateRequiredGroupByCols,
     normalizeAndValidateRoleName,
+    validateUuid,
 } from '../src/services/aiConfigService.js';
 import { AdminAiConfigController } from '../src/controllers/adminAiConfigController.js';
 import adminAiConfigRoutes from '../src/routes/adminAiConfigRoutes.js';
@@ -29,7 +30,14 @@ import {
     AI_DB_TABLES_SEED,
     AI_ROLE_PERMISSIONS_SEED,
 } from '../src/data/aiConfigSeedData.js';
+import {
+    PGASOL_DEFAULT_ACTOR,
+    PGASOL_ROLE_NAMES,
+    PGASOL_TABLE_IDS,
+    PGASOL_ROLE_PERMISSIONS_SEED,
+} from '../src/data/pgasolRolePermissionsSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
+import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
 
 function createMockRes() {
     const headers = {};
@@ -466,13 +474,23 @@ function createFakeAiConfigPgPool() {
         ) {
             const now = new Date().toISOString();
 
-            if (normalizedSql.includes('NULL, TRUE, TRUE')) {
-                const [id, roleName, createdBy, updatedBy] = params;
+            if (
+                normalizedSql.includes('NULL, TRUE, TRUE') ||
+                normalizedSql.includes('NULL, TRUE, $3, $4, $5')
+            ) {
+                const isParameterizedActive = normalizedSql.includes('NULL, TRUE, $3, $4, $5');
+                const [id, roleName, isActiveOrCreatedBy, createdByOrUpdatedBy, maybeUpdatedBy] =
+                    params;
+                const isActive = isParameterizedActive ? Boolean(isActiveOrCreatedBy) : true;
+                const createdBy = isParameterizedActive
+                    ? createdByOrUpdatedBy
+                    : isActiveOrCreatedBy;
+                const updatedBy = isParameterizedActive ? maybeUpdatedBy : createdByOrUpdatedBy;
                 const existing = permissions.find(
                     (p) => p.role_name === roleName && p.allow_all === true
                 );
                 if (existing) {
-                    existing.is_active = true;
+                    existing.is_active = isActive;
                     existing.updated_by = updatedBy;
                     existing.updated_at = now;
                     return { rows: [{ ...existing }] };
@@ -482,7 +500,7 @@ function createFakeAiConfigPgPool() {
                     role_name: roleName,
                     table_id: null,
                     allow_all: true,
-                    is_active: true,
+                    is_active: isActive,
                     created_by: createdBy,
                     updated_by: updatedBy,
                     created_at: now,
@@ -492,12 +510,19 @@ function createFakeAiConfigPgPool() {
                 return { rows: [{ ...row }] };
             }
 
-            const [id, roleName, tableId, createdBy, updatedBy] = params;
+            const isParameterizedActive = normalizedSql.includes('FALSE, $4, $5, $6');
+            const [id, roleName, tableId, isActiveOrCreatedBy, createdByOrUpdatedBy, maybeUpdatedBy] =
+                params;
+            const isActive = isParameterizedActive ? Boolean(isActiveOrCreatedBy) : true;
+            const createdBy = isParameterizedActive
+                ? createdByOrUpdatedBy
+                : isActiveOrCreatedBy;
+            const updatedBy = isParameterizedActive ? maybeUpdatedBy : createdByOrUpdatedBy;
             const existing = permissions.find(
                 (p) => p.role_name === roleName && p.table_id === tableId
             );
             if (existing) {
-                existing.is_active = true;
+                existing.is_active = isActive;
                 existing.updated_by = updatedBy;
                 existing.updated_at = now;
                 return { rows: [{ ...existing }] };
@@ -507,7 +532,7 @@ function createFakeAiConfigPgPool() {
                 role_name: roleName,
                 table_id: tableId,
                 allow_all: false,
-                is_active: true,
+                is_active: isActive,
                 created_by: createdBy,
                 updated_by: updatedBy,
                 created_at: now,
@@ -1051,6 +1076,82 @@ test('Seed data integrity & seedAiConfig idempotency', async () => {
     assert.equal(admin.allow_all, true);
     assert.equal(omm.tables.length, 6);
     assert.equal(user.tables.length, 5);
+});
+
+test('Seed data integrity & seedPgasolRolePermissions idempotency', async () => {
+    assert.equal(PGASOL_ROLE_NAMES.length, 19);
+    assert.equal(new Set(PGASOL_ROLE_NAMES).size, 19);
+    for (const roleName of PGASOL_ROLE_NAMES) {
+        assert.equal(normalizeAndValidateRoleName(roleName), roleName);
+    }
+
+    assert.equal(PGASOL_TABLE_IDS.length, 14);
+    assert.equal(new Set(PGASOL_TABLE_IDS).size, 14);
+    for (const tableId of PGASOL_TABLE_IDS) {
+        assert.equal(validateUuid(tableId, 'table_id'), tableId);
+    }
+
+    assert.equal(PGASOL_ROLE_PERMISSIONS_SEED.length, 19);
+    for (const entry of PGASOL_ROLE_PERMISSIONS_SEED) {
+        assert.equal(entry.allow_all, false);
+        assert.equal(entry.is_active, true);
+        assert.equal(entry.created_by, PGASOL_DEFAULT_ACTOR);
+        assert.equal(entry.updated_by, PGASOL_DEFAULT_ACTOR);
+        assert.equal(entry.table_ids.length, 14);
+    }
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Missing tables -> rejects and leaves permissions empty (rollback)
+    await assert.rejects(
+        () => seedPgasolRolePermissions({ pool: fakePool, schema: 'public' }),
+        /table_id tidak ditemukan/
+    );
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Populate all 14 tables as non-deleted
+    const now = new Date().toISOString();
+    PGASOL_TABLE_IDS.forEach((id, idx) => {
+        fakePool.tables.push({
+            id,
+            table_name: `APP_PGN.pgn.table_${idx + 1}`,
+            display_name: `Table ${idx + 1}`,
+            description: `Description ${idx + 1}`,
+            required_group_by_cols: [],
+            is_active: true,
+            sort_order: idx + 1,
+            created_by: PGASOL_DEFAULT_ACTOR,
+            updated_by: PGASOL_DEFAULT_ACTOR,
+            created_at: now,
+            updated_at: now,
+            deleted_at: null,
+        });
+    });
+
+    // Run 1
+    const first = await seedPgasolRolePermissions({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', roles: 19, permissions: 266 });
+    assert.equal(fakePool.permissions.length, 266);
+    for (const perm of fakePool.permissions) {
+        assert.equal(perm.allow_all, false);
+        assert.equal(perm.is_active, true);
+        assert.equal(perm.created_by, PGASOL_DEFAULT_ACTOR);
+        assert.equal(perm.updated_by, PGASOL_DEFAULT_ACTOR);
+    }
+
+    // Run 2 (idempotent upsert)
+    const second = await seedPgasolRolePermissions({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', roles: 19, permissions: 266 });
+    assert.equal(fakePool.permissions.length, 266);
+
+    const repo = new AiConfigRepository({ pool: fakePool, schema: 'public' });
+    const roles = await repo.listRoles();
+    assert.equal(roles.length, 19);
+    for (const role of roles) {
+        assert.equal(role.allow_all, false);
+        assert.equal(role.tables.length, 14);
+        assert.equal(role.updated_by, PGASOL_DEFAULT_ACTOR);
+    }
 });
 
 test('resolveReloadConfigUrl fallback dan adminAiConfigRoutes wiring', () => {
