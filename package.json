@@ -15,7 +15,8 @@
     "pm2:status": "pm2 status chatbot_ulfa",
     "pm2:reload:prod": "pm2 reload ecosystem.config.cjs --env production",
     "seed:ai-config": "node scripts/seedAiConfig.js",
-    "seed:customer-jargas": "node scripts/seedCustomerJargas.js"
+    "seed:customer-jargas": "node scripts/seedCustomerJargas.js",
+    "seed:asset-pendukung": "node scripts/seedAssetPendukung.js"
   },
   "author": "ahmadkafin",
   "license": "ISC",
