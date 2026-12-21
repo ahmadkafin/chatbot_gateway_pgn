@@ -504,15 +504,15 @@ export class ChatServices {
                             const doneMeta =
                                 info.meta && typeof info.meta === 'object'
                                     ? {
-                                          ...info.meta,
-                                          ...(resolvedNearbyAssets !== undefined &&
-                                          info.meta.nearby_assets === undefined
-                                              ? { nearby_assets: resolvedNearbyAssets }
-                                              : {}),
-                                      }
+                                        ...info.meta,
+                                        ...(resolvedNearbyAssets !== undefined &&
+                                            info.meta.nearby_assets === undefined
+                                            ? { nearby_assets: resolvedNearbyAssets }
+                                            : {}),
+                                    }
                                     : resolvedNearbyAssets !== undefined
-                                      ? { nearby_assets: resolvedNearbyAssets }
-                                      : null;
+                                        ? { nearby_assets: resolvedNearbyAssets }
+                                        : null;
 
                             const completed = await this.store.completeRun(conversationId, runId, {
                                 answer: info.answer,
@@ -525,7 +525,7 @@ export class ChatServices {
                                     message_id: completed?.assistantMessage?.id || null,
                                     answer: completed?.assistantMessage?.content || info.answer || '',
                                     ...(resolvedNearbyAssets !== undefined &&
-                                    eventData?.nearby_assets === undefined
+                                        eventData?.nearby_assets === undefined
                                         ? { nearby_assets: resolvedNearbyAssets }
                                         : {}),
                                 },
@@ -624,7 +624,7 @@ export class ChatServices {
                 });
             }
         } catch (err) {
-            await streamQueue.catch(() => {});
+            await streamQueue.catch(() => { });
 
             if (!finalized) {
                 finalized = true;
@@ -758,18 +758,18 @@ export class ChatServices {
                 typeof rawData === 'string'
                     ? rawData
                     : typeof rawData?.answer === 'string'
-                      ? rawData.answer
-                      : JSON.stringify(rawData ?? '');
+                        ? rawData.answer
+                        : JSON.stringify(rawData ?? '');
 
             const nearbyAssets = extractNearbyAssets(rawData);
             const askMeta =
                 rawData && typeof rawData === 'object'
                     ? {
-                          ...rawData,
-                          ...(nearbyAssets !== undefined && rawData.nearby_assets === undefined
-                              ? { nearby_assets: nearbyAssets }
-                              : {}),
-                      }
+                        ...rawData,
+                        ...(nearbyAssets !== undefined && rawData.nearby_assets === undefined
+                            ? { nearby_assets: nearbyAssets }
+                            : {}),
+                    }
                     : null;
 
             const completed = await this.store.completeRun(conversationId, runId, {

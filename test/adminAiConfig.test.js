@@ -1008,7 +1008,7 @@ test('Admin Schema, Column & RBAC CRUD + reload webhook best-effort', async () =
 });
 
 test('Seed data integrity & seedAiConfig idempotency', async () => {
-    assert.equal(AI_DB_TABLES_SEED.length, 8);
+    assert.equal(AI_DB_TABLES_SEED.length, 10);
     assert.equal(AI_ROLE_PERMISSIONS_SEED.length, 3);
 
     // Validate all seeded table_name, column_name, and required_group_by_cols against strict regexes
@@ -1027,19 +1027,19 @@ test('Seed data integrity & seedAiConfig idempotency', async () => {
 
     // Run 1
     const first = await seedAiConfig({ pool: fakePool, schema: 'public' });
-    assert.equal(first.tables, 8);
-    assert.equal(first.columns, 82);
+    assert.equal(first.tables, 10);
+    assert.equal(first.columns, 119);
     assert.equal(first.permissions, 12); // 1 (admin) + 6 (omm) + 5 (user)
 
     // Run 2 (idempotent upsert)
     const second = await seedAiConfig({ pool: fakePool, schema: 'public' });
-    assert.equal(second.tables, 8);
-    assert.equal(second.columns, 82);
+    assert.equal(second.tables, 10);
+    assert.equal(second.columns, 119);
     assert.equal(second.permissions, 12);
 
     // No duplicate rows created
-    assert.equal(fakePool.tables.length, 8);
-    assert.equal(fakePool.columns.length, 82);
+    assert.equal(fakePool.tables.length, 10);
+    assert.equal(fakePool.columns.length, 119);
     assert.equal(fakePool.permissions.length, 12);
 
     const repo = new AiConfigRepository({ pool: fakePool, schema: 'public' });
