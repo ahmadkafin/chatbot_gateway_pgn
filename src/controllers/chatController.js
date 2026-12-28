@@ -2,6 +2,7 @@ import 'dotenv/config';
 import axios from 'axios';
 import defaultChatServices from '../services/chatServices.js';
 import { getHttpIdentity } from '../utils/identity.js';
+import { getHttpForwardCookie } from '../middlewares/auth.js';
 import { resolveHttpClientContext } from '../utils/clientContext.js';
 import { normalizeGatewayError } from '../utils/gatewayError.js';
 import { logInfo, logWarn } from '../utils/logger.js';
@@ -13,14 +14,19 @@ export class ChatController {
 
     chatHandleClient = async (req, res) => {
         try {
-            const { question, conversation_id, client_message_id } = req.body || {};
+            const { question, conversation_id, client_message_id, attachments } = req.body || {};
             const identity = getHttpIdentity(req);
+            const cookieHeader = getHttpForwardCookie(req);
             const { clientType, location } = resolveHttpClientContext(req);
 
             const accepted = await this.chatServices.submitAskMessage({
                 conversationId: conversation_id || null,
                 userId: identity.userId,
+                username: identity.username,
+                role: identity.role,
                 question,
+                attachments,
+                cookieHeader,
                 clientMessageId: client_message_id || null,
                 clientType,
                 location,
@@ -207,6 +213,14 @@ export class ChatController {
                 ...(gwErr.details ? { details: gwErr.details } : {}),
             });
         }
+    };
+
+    uploadAttachments = async (req, res) => {
+        const attachments = Array.isArray(req.uploadedAttachments) ? req.uploadedAttachments : [];
+        return res.status(200).json({
+            success: true,
+            attachments,
+        });
     };
 
     exports = async (req, res) => {

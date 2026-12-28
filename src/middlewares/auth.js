@@ -1,7 +1,7 @@
 import redisClient from '../config/redis.js';
 import { resolveUserIdentity } from '../utils/identity.js';
 
-const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'digio_sessionID';
+export const SESSION_COOKIE_NAME = process.env.SESSION_COOKIE_NAME || 'digio_sessionID';
 const SESSION_NAME = process.env.SESSION_NAME || 'digio:sessions';
 export const USER_NAME_COOKIE_NAME = 'ULFA_USER_NAME';
 
@@ -321,3 +321,61 @@ export function createRequireAdmin() {
 }
 
 export const requireAdmin = createRequireAdmin();
+
+export function isGuestSession(session) {
+    if (!session || typeof session !== 'object') {
+        return true;
+    }
+
+    const roles = extractSessionRoles(session);
+    if (roles.length === 0 || roles.includes('guest')) {
+        return true;
+    }
+
+    const { userId } = resolveUserIdentity({ session });
+    if (!userId || userId.toLowerCase() === 'guest') {
+        return true;
+    }
+
+    return false;
+}
+
+export function createRequireNonGuest() {
+    return (req, res, next) => {
+        if (!req?.session || isGuestSession(req.session)) {
+            return res.status(403).json({
+                success: false,
+                code: 'FORBIDDEN',
+                message: 'Akses ditolak: pengguna guest atau sesi tidak valid tidak diizinkan mengunggah file.',
+            });
+        }
+
+        return next();
+    };
+}
+
+export const requireNonGuest = createRequireNonGuest();
+
+export function resolveForwardCookie({ cookieHeader, sessionId } = {}) {
+    if (typeof cookieHeader === 'string' && cookieHeader.trim().length > 0) {
+        return cookieHeader.trim();
+    }
+    if (typeof sessionId === 'string' && sessionId.trim().length > 0) {
+        return `${SESSION_COOKIE_NAME}=${sessionId.trim()}`;
+    }
+    return '';
+}
+
+export function getHttpForwardCookie(req) {
+    return resolveForwardCookie({
+        cookieHeader: req?.headers?.cookie,
+        sessionId: req?.sessionId,
+    });
+}
+
+export function getSocketForwardCookie(socket) {
+    return resolveForwardCookie({
+        cookieHeader: socket?.request?.headers?.cookie || socket?.handshake?.headers?.cookie,
+        sessionId: socket?.sessionId,
+    });
+}

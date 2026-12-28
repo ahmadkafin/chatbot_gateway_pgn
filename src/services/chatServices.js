@@ -1,6 +1,11 @@
 import crypto from 'node:crypto';
 import defaultAiEngine from '../api/aiClient.js';
 import defaultConversationStore from './conversationStore.js';
+import defaultTicketSubmissionService from './ticketSubmissionService.js';
+import {
+    MAX_UPLOAD_FILES,
+    sanitizeOriginalFilename,
+} from './ticketUploadService.js';
 import {
     emitStatusToConversation,
     emitAiStreamToConversation,
@@ -105,10 +110,17 @@ export function extractStreamEventInfo(eventData = {}) {
 }
 
 export class ChatServices {
-    constructor({ aiEngine, store, emitters, historyRepo } = {}) {
+    constructor({
+        aiEngine,
+        store,
+        emitters,
+        historyRepo,
+        ticketSubmissionService,
+    } = {}) {
         this.aiEngine = aiEngine || defaultAiEngine;
         this.store = store || defaultConversationStore;
         this.historyRepo = historyRepo !== undefined ? historyRepo : this.store.historyRepo;
+        this.ticketSubmissionService = ticketSubmissionService || defaultTicketSubmissionService;
         this.emitters = emitters || {
             emitStatusToConversation,
             emitAiStreamToConversation,
@@ -274,6 +286,103 @@ export class ChatServices {
         return question.trim();
     }
 
+    _validateAttachments(rawAttachments) {
+        if (rawAttachments === undefined || rawAttachments === null) {
+            return [];
+        }
+        if (!Array.isArray(rawAttachments)) {
+            throw new GatewayError(
+                'INVALID_PAYLOAD',
+                400,
+                'Format attachments harus berupa array.'
+            );
+        }
+        if (rawAttachments.length > MAX_UPLOAD_FILES) {
+            throw new GatewayError(
+                'INVALID_PAYLOAD',
+                400,
+                `Maksimal ${MAX_UPLOAD_FILES} file lampiran dalam satu pesan.`
+            );
+        }
+
+        return rawAttachments.map((item) => {
+            if (!item || typeof item !== 'object' || Array.isArray(item)) {
+                throw new GatewayError(
+                    'INVALID_PAYLOAD',
+                    400,
+                    'Setiap item attachments harus berupa objek valid.'
+                );
+            }
+            const fileId = typeof item.file_id === 'string' ? item.file_id.trim() : '';
+            if (!fileId || fileId.length > 128 || !/^[A-Za-z0-9_-]+$/.test(fileId)) {
+                throw new GatewayError(
+                    'INVALID_PAYLOAD',
+                    400,
+                    'Field file_id pada attachments tidak valid.'
+                );
+            }
+            const filename = sanitizeOriginalFilename(item.filename);
+            if (!filename || typeof item.filename !== 'string' || item.filename.trim().length === 0) {
+                throw new GatewayError(
+                    'INVALID_PAYLOAD',
+                    400,
+                    'Field filename pada attachments tidak boleh kosong.'
+                );
+            }
+            const size = Number(item.size);
+            if (!Number.isFinite(size) || size < 0) {
+                throw new GatewayError(
+                    'INVALID_PAYLOAD',
+                    400,
+                    'Field size pada attachments harus berupa angka non-negatif.'
+                );
+            }
+            const mimeType =
+                typeof item.mime_type === 'string' && item.mime_type.trim().length > 0
+                    ? item.mime_type.trim()
+                    : 'application/octet-stream';
+
+            return {
+                file_id: fileId,
+                filename,
+                size,
+                mime_type: mimeType,
+            };
+        });
+    }
+
+    _validateChatInput(question, rawAttachments) {
+        const attachments = this._validateAttachments(rawAttachments);
+        let cleanQuestion = '';
+
+        if (question === undefined || question === null) {
+            cleanQuestion = '';
+        } else if (typeof question !== 'string') {
+            throw new GatewayError(
+                'INVALID_PAYLOAD',
+                400,
+                'Format pesan/pertanyaan tidak valid.'
+            );
+        } else {
+            cleanQuestion = question.trim();
+        }
+
+        if (cleanQuestion.length === 0 && attachments.length === 0) {
+            throw new GatewayError(
+                'INVALID_PAYLOAD',
+                400,
+                'Pesan/pertanyaan tidak boleh kosong.'
+            );
+        }
+
+        const displayContent =
+            cleanQuestion.length > 0
+                ? cleanQuestion
+                : `[Mengunggah file: ${attachments.map((att) => att.filename).join(', ')}]`;
+
+        return { cleanQuestion, attachments, displayContent };
+    }
+
     _resolveConversationId(rawConversationId) {
         if (rawConversationId === undefined || rawConversationId === null || rawConversationId === '') {
             return crypto.randomUUID();
@@ -343,6 +452,8 @@ export class ChatServices {
         username = 'User',
         role = 'users',
         question,
+        attachments = undefined,
+        cookieHeader = '',
         clientMessageId = null,
         clientType = DEFAULT_CLIENT_TYPE,
         location = undefined,
@@ -352,7 +463,11 @@ export class ChatServices {
             throw new GatewayError('UNAUTHORIZED', 401, 'Identitas pengguna tidak ditemukan.');
         }
 
-        const cleanQuestion = this._validateQuestion(question);
+        const {
+            cleanQuestion,
+            attachments: normalizedAttachments,
+            displayContent,
+        } = this._validateChatInput(question, attachments);
         const resolvedConversationId = this._resolveConversationId(conversationId);
         const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
         const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
@@ -362,6 +477,8 @@ export class ChatServices {
             userId,
             mode: 'stream',
             question: cleanQuestion,
+            displayContent,
+            attachments: normalizedAttachments,
             clientMessageId,
             clientType: resolvedClientType,
         });
@@ -388,9 +505,12 @@ export class ChatServices {
         void this._executeStreamRun({
             conversationId: resolvedConversationId,
             runId,
+            userId,
             question: cleanQuestion,
             username,
             role,
+            attachments: normalizedAttachments,
+            cookieHeader,
             clientType: resolvedClientType,
             location: sanitizedLocation,
         }).catch((err) => {
@@ -414,9 +534,12 @@ export class ChatServices {
     async _executeStreamRun({
         conversationId,
         runId,
+        userId,
         question,
         username,
         role,
+        attachments = [],
+        cookieHeader = '',
         clientType = DEFAULT_CLIENT_TYPE,
         location = undefined,
     }) {
@@ -430,6 +553,7 @@ export class ChatServices {
             mode: 'stream',
             client_type: clientType,
             has_location: Boolean(location),
+            attachments_count: Array.isArray(attachments) ? attachments.length : 0,
         });
 
         try {
@@ -501,12 +625,78 @@ export class ChatServices {
                                 info.nearbyAssets !== undefined
                                     ? info.nearbyAssets
                                     : latestNearbyAssets;
+
+                            let finalEventData =
+                                eventData && typeof eventData === 'object' ? { ...eventData } : {};
+                            let finalAnswer = info.answer;
+
+                            const rawTicket = finalEventData.ticket;
+                            if (
+                                rawTicket &&
+                                typeof rawTicket === 'object' &&
+                                rawTicket.ui_action === 'ready_to_submit' &&
+                                rawTicket.submission
+                            ) {
+                                const preAppendPartial =
+                                    this.store.activeCache.get(conversationId)?.active_run
+                                        ?.partial_text || '';
+                                const baseText = info.answer || preAppendPartial;
+
+                                const submitSeq = await this.store.recordStatusUpdate(
+                                    conversationId,
+                                    runId,
+                                    'Mengirim tiket ke MONA...'
+                                );
+                                this.emitters.emitStatusToConversation(conversationId, {
+                                    message: 'Mengirim tiket ke MONA...',
+                                    status: 'processing',
+                                    run_id: runId,
+                                    seq: submitSeq,
+                                });
+
+                                const submitOutcome =
+                                    await this.ticketSubmissionService.executeSubmission({
+                                        submission: rawTicket.submission,
+                                        userId,
+                                        cookieHeader,
+                                    });
+
+                                const updatedTicket = {
+                                    ...rawTicket,
+                                    ui_action: 'ready_to_submit',
+                                    submission_result: submitOutcome.submissionResult,
+                                };
+
+                                const deltaSeq = this.store.recordStreamToken(
+                                    conversationId,
+                                    runId,
+                                    submitOutcome.appendMessage
+                                );
+                                this.emitters.emitAiStreamToConversation(
+                                    conversationId,
+                                    {
+                                        type: 'token',
+                                        content: submitOutcome.appendMessage,
+                                    },
+                                    {
+                                        run_id: runId,
+                                        seq: deltaSeq,
+                                    }
+                                );
+
+                                finalAnswer = `${baseText}${submitOutcome.appendMessage}`;
+                                finalEventData = {
+                                    ...finalEventData,
+                                    ticket: updatedTicket,
+                                };
+                            }
+
                             const doneMeta =
-                                info.meta && typeof info.meta === 'object'
+                                finalEventData && typeof finalEventData === 'object'
                                     ? {
-                                        ...info.meta,
+                                        ...finalEventData,
                                         ...(resolvedNearbyAssets !== undefined &&
-                                            info.meta.nearby_assets === undefined
+                                            finalEventData.nearby_assets === undefined
                                             ? { nearby_assets: resolvedNearbyAssets }
                                             : {}),
                                     }
@@ -515,17 +705,17 @@ export class ChatServices {
                                         : null;
 
                             const completed = await this.store.completeRun(conversationId, runId, {
-                                answer: info.answer,
+                                answer: finalAnswer,
                                 meta: doneMeta,
                             });
                             this.emitters.emitAiStreamToConversation(
                                 conversationId,
                                 {
-                                    ...eventData,
+                                    ...finalEventData,
                                     message_id: completed?.assistantMessage?.id || null,
-                                    answer: completed?.assistantMessage?.content || info.answer || '',
+                                    answer: completed?.assistantMessage?.content || finalAnswer || '',
                                     ...(resolvedNearbyAssets !== undefined &&
-                                        eventData?.nearby_assets === undefined
+                                        finalEventData?.nearby_assets === undefined
                                         ? { nearby_assets: resolvedNearbyAssets }
                                         : {}),
                                 },
@@ -586,7 +776,7 @@ export class ChatServices {
                         });
                     });
                 },
-                { clientType, location }
+                { userId, clientType, location, attachments }
             );
 
             await streamQueue;
@@ -657,7 +847,11 @@ export class ChatServices {
     async submitAskMessage({
         conversationId,
         userId,
+        username = 'User',
+        role = 'users',
         question,
+        attachments = undefined,
+        cookieHeader = '',
         clientMessageId = null,
         clientType = DEFAULT_CLIENT_TYPE,
         location = undefined,
@@ -667,7 +861,11 @@ export class ChatServices {
             throw new GatewayError('UNAUTHORIZED', 401, 'Identitas pengguna tidak ditemukan.');
         }
 
-        const cleanQuestion = this._validateQuestion(question);
+        const {
+            cleanQuestion,
+            attachments: normalizedAttachments,
+            displayContent,
+        } = this._validateChatInput(question, attachments);
         const resolvedConversationId = this._resolveConversationId(conversationId);
         const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
         const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
@@ -677,6 +875,8 @@ export class ChatServices {
             userId,
             mode: 'ask',
             question: cleanQuestion,
+            displayContent,
+            attachments: normalizedAttachments,
             clientMessageId,
             clientType: resolvedClientType,
         });
@@ -703,7 +903,12 @@ export class ChatServices {
         void this._executeAskRun({
             conversationId: resolvedConversationId,
             runId,
+            userId,
+            username,
+            role,
             question: cleanQuestion,
+            attachments: normalizedAttachments,
+            cookieHeader,
             clientType: resolvedClientType,
             location: sanitizedLocation,
         }).catch((err) => {
@@ -727,7 +932,12 @@ export class ChatServices {
     async _executeAskRun({
         conversationId,
         runId,
+        userId,
+        username = 'User',
+        role = 'users',
         question,
+        attachments = [],
+        cookieHeader = '',
         clientType = DEFAULT_CLIENT_TYPE,
         location = undefined,
     }) {
@@ -737,6 +947,7 @@ export class ChatServices {
             mode: 'ask',
             client_type: clientType,
             has_location: Boolean(location),
+            attachments_count: Array.isArray(attachments) ? attachments.length : 0,
         });
 
         try {
@@ -752,21 +963,72 @@ export class ChatServices {
                 seq: initSeq,
             });
 
-            const askResponse = await this.aiEngine.ask(question, { clientType, location });
+            const askResponse = await this.aiEngine.ask(question, {
+                name: username,
+                userId,
+                conversationId,
+                role,
+                clientType,
+                location,
+                attachments,
+            });
             const rawData = askResponse?.data;
-            const answerText =
+            let answerText =
                 typeof rawData === 'string'
                     ? rawData
                     : typeof rawData?.answer === 'string'
                         ? rawData.answer
                         : JSON.stringify(rawData ?? '');
 
-            const nearbyAssets = extractNearbyAssets(rawData);
-            const askMeta =
-                rawData && typeof rawData === 'object'
-                    ? {
+            let ticket =
+                rawData && typeof rawData === 'object' ? rawData.ticket : undefined;
+            let finalRawData = rawData;
+
+            if (
+                ticket &&
+                typeof ticket === 'object' &&
+                ticket.ui_action === 'ready_to_submit' &&
+                ticket.submission
+            ) {
+                const submitSeq = await this.store.recordStatusUpdate(
+                    conversationId,
+                    runId,
+                    'Mengirim tiket ke MONA...'
+                );
+                this.emitters.emitStatusToConversation(conversationId, {
+                    message: 'Mengirim tiket ke MONA...',
+                    status: 'processing',
+                    run_id: runId,
+                    seq: submitSeq,
+                });
+
+                const submitOutcome = await this.ticketSubmissionService.executeSubmission({
+                    submission: ticket.submission,
+                    userId,
+                    cookieHeader,
+                });
+
+                ticket = {
+                    ...ticket,
+                    ui_action: 'ready_to_submit',
+                    submission_result: submitOutcome.submissionResult,
+                };
+                answerText = `${answerText}${submitOutcome.appendMessage}`;
+                if (rawData && typeof rawData === 'object') {
+                    finalRawData = {
                         ...rawData,
-                        ...(nearbyAssets !== undefined && rawData.nearby_assets === undefined
+                        answer: answerText,
+                        ticket,
+                    };
+                }
+            }
+
+            const nearbyAssets = extractNearbyAssets(finalRawData);
+            const askMeta =
+                finalRawData && typeof finalRawData === 'object'
+                    ? {
+                        ...finalRawData,
+                        ...(nearbyAssets !== undefined && finalRawData.nearby_assets === undefined
                             ? { nearby_assets: nearbyAssets }
                             : {}),
                     }
@@ -778,12 +1040,13 @@ export class ChatServices {
             });
 
             this.emitters.emitReceiveMessageToConversation(conversationId, {
-                answer: rawData,
+                answer: finalRawData,
                 message_id: completed?.assistantMessage?.id || null,
                 run_id: runId,
                 seq: completed?.seq ?? null,
                 error: false,
                 ...(nearbyAssets !== undefined ? { nearby_assets: nearbyAssets } : {}),
+                ...(ticket !== undefined ? { ticket } : {}),
             });
 
             logInfo('ChatServices', 'Ask orchestrator selesai', {

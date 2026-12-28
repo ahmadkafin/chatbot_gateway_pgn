@@ -15,6 +15,7 @@ import {
     resolveSocketClientType,
     resolveSocketClientContext,
 } from '../utils/clientContext.js';
+import { getSocketForwardCookie } from '../middlewares/auth.js';
 import { GatewayError, normalizeGatewayError } from '../utils/gatewayError.js';
 import { logInfo, logWarn, logError } from '../utils/logger.js';
 
@@ -183,7 +184,9 @@ export default (io, deps = {}) => {
             const conversationId = data?.conversation_id || data?.conversationId || null;
             const clientMessageId = data?.client_message_id || data?.clientMessageId || null;
             const question = data?.question ?? data?.message;
+            const attachments = data?.attachments;
             const identity = getSocketIdentity(socket, data);
+            const cookieHeader = getSocketForwardCookie(socket);
             const { clientType, location } = resolveSocketClientContext(socket, data);
 
             try {
@@ -193,6 +196,8 @@ export default (io, deps = {}) => {
                     username: identity.username,
                     role: identity.role,
                     question,
+                    attachments,
+                    cookieHeader,
                     clientMessageId,
                     clientType,
                     location,
@@ -250,14 +255,20 @@ export default (io, deps = {}) => {
             const conversationId = data?.conversation_id || data?.conversationId || null;
             const clientMessageId = data?.client_message_id || data?.clientMessageId || null;
             const question = data?.message ?? data?.question;
+            const attachments = data?.attachments;
             const identity = getSocketIdentity(socket, data);
+            const cookieHeader = getSocketForwardCookie(socket);
             const { clientType, location } = resolveSocketClientContext(socket, data);
 
             try {
                 const result = await services.submitAskMessage({
                     conversationId,
                     userId: identity.userId,
+                    username: identity.username,
+                    role: identity.role,
                     question,
+                    attachments,
+                    cookieHeader,
                     clientMessageId,
                     clientType,
                     location,

@@ -9,24 +9,44 @@ import { logInfo, logError } from '../utils/logger.js';
 
 const pythonEngineUrl = process.env.PYTHON_ENGINE_URL;
 
-export function buildAskPayload(question, { clientType = DEFAULT_CLIENT_TYPE, location } = {}) {
+export function buildAskPayload(
+    question,
+    {
+        name,
+        userId,
+        conversationId,
+        role,
+        clientType = DEFAULT_CLIENT_TYPE,
+        location,
+        attachments,
+    } = {}
+) {
     const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
     const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
 
     return {
         question,
+        ...(name !== undefined ? { name } : {}),
+        ...(userId !== undefined && userId !== null && userId !== ''
+            ? { user_id: String(userId) }
+            : {}),
+        ...(role !== undefined ? { user_role: role } : {}),
         client_type: resolvedClientType,
+        ...(conversationId ? { session_id: conversationId } : {}),
         ...(sanitizedLocation ? { location: sanitizedLocation } : {}),
+        ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
     };
 }
 
 export function buildStreamPayload({
     question,
     name,
+    userId,
     conversationId,
     role,
     clientType = DEFAULT_CLIENT_TYPE,
     location,
+    attachments,
 } = {}) {
     const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
     const sanitizedLocation = sanitizeLocation(location, resolvedClientType);
@@ -34,10 +54,14 @@ export function buildStreamPayload({
     return {
         question,
         name,
+        ...(userId !== undefined && userId !== null && userId !== ''
+            ? { user_id: String(userId) }
+            : {}),
         session_id: conversationId,
         user_role: role,
         client_type: resolvedClientType,
         ...(sanitizedLocation ? { location: sanitizedLocation } : {}),
+        ...(Array.isArray(attachments) && attachments.length > 0 ? { attachments } : {}),
     };
 }
 
@@ -108,10 +132,12 @@ class AiEngine {
         const payload = buildStreamPayload({
             question: q,
             name,
+            userId: options?.userId,
             conversationId,
             role,
             clientType: options?.clientType,
             location: options?.location,
+            attachments: options?.attachments,
         });
 
         try {

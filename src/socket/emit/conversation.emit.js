@@ -45,6 +45,7 @@ export function createConversationEmitters(resolveIO = getIO) {
             error = false,
             code = null,
             nearby_assets = undefined,
+            ticket = undefined,
         } = {}
     ) {
         const io = resolveIO();
@@ -58,6 +59,7 @@ export function createConversationEmitters(resolveIO = getIO) {
             error,
             ...(code ? { code } : {}),
             ...(nearby_assets !== undefined ? { nearby_assets } : {}),
+            ...(ticket !== undefined ? { ticket } : {}),
             timestamp: new Date().toISOString(),
         });
     }

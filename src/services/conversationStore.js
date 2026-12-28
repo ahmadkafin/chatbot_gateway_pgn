@@ -344,6 +344,8 @@ export class ConversationStore {
         userId,
         mode,
         question,
+        displayContent = null,
+        attachments = null,
         clientMessageId = null,
         clientType = DEFAULT_CLIENT_TYPE,
     }) {
@@ -389,15 +391,23 @@ export class ConversationStore {
         const runId = crypto.randomUUID();
         const userMessageId = crypto.randomUUID();
         const resolvedClientType = normalizeClientType(clientType) || DEFAULT_CLIENT_TYPE;
+        const storedContent =
+            typeof displayContent === 'string' && displayContent.length > 0
+                ? displayContent
+                : question;
+        const hasAttachments = Array.isArray(attachments) && attachments.length > 0;
 
         const userMessage = {
             id: userMessageId,
             role: 'user',
-            content: question,
+            content: storedContent,
             created_at: now,
             ...(clientMessageId ? { client_message_id: clientMessageId } : {}),
             run_id: runId,
-            meta: { client_type: resolvedClientType },
+            meta: {
+                client_type: resolvedClientType,
+                ...(hasAttachments ? { attachments } : {}),
+            },
         };
 
         conv.messages.push(userMessage);
@@ -414,7 +424,7 @@ export class ConversationStore {
         }
 
         if (!conv.title) {
-            conv.title = generateConversationTitle(question);
+            conv.title = generateConversationTitle(storedContent);
         }
 
         conv.status = 'processing';
