@@ -42,9 +42,14 @@ import {
     SALES_TABLE_IDS,
     SALES_ROLE_PERMISSIONS_SEED,
 } from '../src/data/salesRolePermissionsSeedData.js';
+import {
+    RENSIS_INISIATIF_TABLES_SEED,
+    RENSIS_INISIATIF_ROLE_PERMISSIONS_SEED,
+} from '../src/data/rensisInisiatifSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
 import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
 import { seedSalesRolePermissions } from '../scripts/seedSalesRolePermissions.js';
+import { seedRensisInisiatif } from '../scripts/seedRensisInisiatif.js';
 
 function createMockRes() {
     const headers = {};
@@ -1235,6 +1240,48 @@ test('Seed data integrity & seedSalesRolePermissions idempotency', async () => {
         assert.equal(role.tables.length, 6);
         assert.equal(role.updated_by, SALES_DEFAULT_ACTOR);
     }
+});
+
+test('Seed data integrity & seedRensisInisiatif idempotency', async () => {
+    assert.equal(RENSIS_INISIATIF_TABLES_SEED.length, 1);
+    assert.equal(RENSIS_INISIATIF_ROLE_PERMISSIONS_SEED.length, 0);
+
+    const [tbl] = RENSIS_INISIATIF_TABLES_SEED;
+    assert.equal(tbl.table_name, 'RENSIS.pgn.inisiatif_project_evw');
+    assert.equal(validateTableName(tbl.table_name), tbl.table_name);
+    assert.deepEqual(tbl.required_group_by_cols, ['entitas']);
+    assert.deepEqual(
+        validateRequiredGroupByCols(tbl.required_group_by_cols),
+        tbl.required_group_by_cols
+    );
+    assert.equal(tbl.columns.length, 18);
+
+    const colByName = new Map();
+    for (const col of tbl.columns) {
+        assert.equal(validateColumnName(col.column_name), col.column_name);
+        colByName.set(col.column_name, col);
+    }
+
+    assert.equal(colByName.get('kategori').property_key, 'RENSIS_KATEGORI');
+    assert.equal(colByName.get('maturitas').property_key, 'RENSIS_MATURITAS');
+    assert.equal(colByName.get('status').property_key, 'RENSIS_STATUS');
+    assert.equal(colByName.get('approved').property_key, 'RENSIS_APPROVED');
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Run 1
+    const first = await seedRensisInisiatif({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', tables: 1, columns: 18, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 18);
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Run 2 (idempotent upsert)
+    const second = await seedRensisInisiatif({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', tables: 1, columns: 18, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 18);
+    assert.equal(fakePool.permissions.length, 0);
 });
 
 test('resolveReloadConfigUrl fallback dan adminAiConfigRoutes wiring', () => {
