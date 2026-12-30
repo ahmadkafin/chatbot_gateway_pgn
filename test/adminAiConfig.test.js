@@ -46,10 +46,15 @@ import {
     RENSIS_INISIATIF_TABLES_SEED,
     RENSIS_INISIATIF_ROLE_PERMISSIONS_SEED,
 } from '../src/data/rensisInisiatifSeedData.js';
+import {
+    JADWAL_INSPEKSI_TABLES_SEED,
+    JADWAL_INSPEKSI_ROLE_PERMISSIONS_SEED,
+} from '../src/data/jadwalInspeksiSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
 import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
 import { seedSalesRolePermissions } from '../scripts/seedSalesRolePermissions.js';
 import { seedRensisInisiatif } from '../scripts/seedRensisInisiatif.js';
+import { seedJadwalInspeksi } from '../scripts/seedJadwalInspeksi.js';
 
 function createMockRes() {
     const headers = {};
@@ -1281,6 +1286,43 @@ test('Seed data integrity & seedRensisInisiatif idempotency', async () => {
     assert.deepEqual(second, { schema: 'public', tables: 1, columns: 18, permissions: 0 });
     assert.equal(fakePool.tables.length, 1);
     assert.equal(fakePool.columns.length, 18);
+    assert.equal(fakePool.permissions.length, 0);
+});
+
+test('Seed data integrity & seedJadwalInspeksi idempotency', async () => {
+    assert.equal(JADWAL_INSPEKSI_TABLES_SEED.length, 1);
+    assert.equal(JADWAL_INSPEKSI_ROLE_PERMISSIONS_SEED.length, 0);
+
+    const [tbl] = JADWAL_INSPEKSI_TABLES_SEED;
+    assert.equal(tbl.table_name, 'NICO.pgn.ULFANICO_v_jadwal_inspeksi');
+    assert.equal(validateTableName(tbl.table_name), tbl.table_name);
+    assert.deepEqual(tbl.required_group_by_cols, []);
+    assert.deepEqual(
+        validateRequiredGroupByCols(tbl.required_group_by_cols),
+        tbl.required_group_by_cols
+    );
+    assert.equal(tbl.columns.length, 14);
+
+    const intCols = new Set(['wilayah', 'bulan', 'tahun']);
+    for (const col of tbl.columns) {
+        assert.equal(validateColumnName(col.column_name), col.column_name);
+        assert.equal(col.data_type, intCols.has(col.column_name) ? 'integer' : 'string');
+    }
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Run 1
+    const first = await seedJadwalInspeksi({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', tables: 1, columns: 14, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 14);
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Run 2 (idempotent upsert)
+    const second = await seedJadwalInspeksi({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', tables: 1, columns: 14, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 14);
     assert.equal(fakePool.permissions.length, 0);
 });
 
