@@ -50,11 +50,16 @@ import {
     JADWAL_INSPEKSI_TABLES_SEED,
     JADWAL_INSPEKSI_ROLE_PERMISSIONS_SEED,
 } from '../src/data/jadwalInspeksiSeedData.js';
+import {
+    PIMS_TABLES_SEED,
+    PIMS_ROLE_PERMISSIONS_SEED,
+} from '../src/data/pimsSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
 import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
 import { seedSalesRolePermissions } from '../scripts/seedSalesRolePermissions.js';
 import { seedRensisInisiatif } from '../scripts/seedRensisInisiatif.js';
 import { seedJadwalInspeksi } from '../scripts/seedJadwalInspeksi.js';
+import { seedPims } from '../scripts/seedPims.js';
 
 function createMockRes() {
     const headers = {};
@@ -1323,6 +1328,48 @@ test('Seed data integrity & seedJadwalInspeksi idempotency', async () => {
     assert.deepEqual(second, { schema: 'public', tables: 1, columns: 14, permissions: 0 });
     assert.equal(fakePool.tables.length, 1);
     assert.equal(fakePool.columns.length, 14);
+    assert.equal(fakePool.permissions.length, 0);
+});
+
+test('Seed data integrity & seedPims idempotency', async () => {
+    assert.equal(PIMS_TABLES_SEED.length, 1);
+    assert.equal(PIMS_ROLE_PERMISSIONS_SEED.length, 0);
+
+    const [tbl] = PIMS_TABLES_SEED;
+    assert.equal(tbl.table_name, 'PIMS.sde.tbl_PIMS_2024_monthly');
+    assert.equal(validateTableName(tbl.table_name), tbl.table_name);
+    assert.deepEqual(tbl.required_group_by_cols, ['Owner']);
+    assert.deepEqual(
+        validateRequiredGroupByCols(tbl.required_group_by_cols),
+        tbl.required_group_by_cols
+    );
+    assert.equal(tbl.columns.length, 13);
+
+    const colByName = new Map();
+    for (const col of tbl.columns) {
+        assert.equal(validateColumnName(col.column_name), col.column_name);
+        assert.equal(col.data_type, col.column_name === 'Tahun' ? 'integer' : 'string');
+        colByName.set(col.column_name, col);
+    }
+
+    assert.equal(colByName.get('Owner').property_key, 'PIMS_OWNER');
+    assert.equal(colByName.get('IDWilayah').property_key, 'PIMS_WILAYAH');
+    assert.equal(colByName.get('Risk_Cat').property_key, 'PIMS_RISK_CAT');
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Run 1
+    const first = await seedPims({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', tables: 1, columns: 13, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 13);
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Run 2 (idempotent upsert)
+    const second = await seedPims({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', tables: 1, columns: 13, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 13);
     assert.equal(fakePool.permissions.length, 0);
 });
 
