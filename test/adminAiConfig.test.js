@@ -54,12 +54,17 @@ import {
     PIMS_TABLES_SEED,
     PIMS_ROLE_PERMISSIONS_SEED,
 } from '../src/data/pimsSeedData.js';
+import {
+    STATUS_DILAND_TABLES_SEED,
+    STATUS_DILAND_ROLE_PERMISSIONS_SEED,
+} from '../src/data/statusDilandSeedData.js';
 import { seedAiConfig } from '../scripts/seedAiConfig.js';
 import { seedPgasolRolePermissions } from '../scripts/seedPgasolRolePermissions.js';
 import { seedSalesRolePermissions } from '../scripts/seedSalesRolePermissions.js';
 import { seedRensisInisiatif } from '../scripts/seedRensisInisiatif.js';
 import { seedJadwalInspeksi } from '../scripts/seedJadwalInspeksi.js';
 import { seedPims } from '../scripts/seedPims.js';
+import { seedStatusDiland } from '../scripts/seedStatusDiland.js';
 
 function createMockRes() {
     const headers = {};
@@ -1370,6 +1375,56 @@ test('Seed data integrity & seedPims idempotency', async () => {
     assert.deepEqual(second, { schema: 'public', tables: 1, columns: 13, permissions: 0 });
     assert.equal(fakePool.tables.length, 1);
     assert.equal(fakePool.columns.length, 13);
+    assert.equal(fakePool.permissions.length, 0);
+});
+
+test('Seed data integrity & seedStatusDiland idempotency', async () => {
+    assert.equal(STATUS_DILAND_TABLES_SEED.length, 1);
+    assert.equal(STATUS_DILAND_ROLE_PERMISSIONS_SEED.length, 0);
+
+    const [tbl] = STATUS_DILAND_TABLES_SEED;
+    assert.equal(tbl.table_name, 'APP_PGN.pgn.ULFADILAND_v_statusdiland');
+    assert.equal(validateTableName(tbl.table_name), tbl.table_name);
+    assert.deepEqual(tbl.required_group_by_cols, []);
+    assert.deepEqual(
+        validateRequiredGroupByCols(tbl.required_group_by_cols),
+        tbl.required_group_by_cols
+    );
+    assert.equal(tbl.columns.length, 14);
+
+    const expectedTypes = {
+        tanggal_mulai: 'datetime',
+        tanggal_berakhir: 'datetime',
+        tanggal_milestone: 'datetime',
+        nilai: 'float',
+        status_approval_milestone: 'integer',
+    };
+    const colByName = new Map();
+    for (const col of tbl.columns) {
+        assert.equal(validateColumnName(col.column_name), col.column_name);
+        assert.equal(col.data_type, expectedTypes[col.column_name] || 'string');
+        colByName.set(col.column_name, col);
+    }
+
+    assert.equal(colByName.get('jenis').property_key, 'DILAND_JENIS');
+    assert.equal(colByName.get('status').property_key, 'DILAND_STATUS');
+    assert.equal(colByName.get('wilayah').property_key, 'DILAND_WILAYAH');
+    assert.equal(colByName.get('area').property_key, 'DILAND_AREA');
+
+    const fakePool = createFakeAiConfigPgPool();
+
+    // Run 1
+    const first = await seedStatusDiland({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(first, { schema: 'public', tables: 1, columns: 14, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 14);
+    assert.equal(fakePool.permissions.length, 0);
+
+    // Run 2 (idempotent upsert)
+    const second = await seedStatusDiland({ pool: fakePool, schema: 'public' });
+    assert.deepEqual(second, { schema: 'public', tables: 1, columns: 14, permissions: 0 });
+    assert.equal(fakePool.tables.length, 1);
+    assert.equal(fakePool.columns.length, 14);
     assert.equal(fakePool.permissions.length, 0);
 });
 

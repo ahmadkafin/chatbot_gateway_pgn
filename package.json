@@ -21,7 +21,8 @@
     "seed:sales-roles": "node scripts/seedSalesRolePermissions.js",
     "seed:rensis-inisiatif": "node scripts/seedRensisInisiatif.js",
     "seed:jadwal-inspeksi": "node scripts/seedJadwalInspeksi.js",
-    "seed:pims": "node scripts/seedPims.js"
+    "seed:pims": "node scripts/seedPims.js",
+    "seed:status-diland": "node scripts/seedStatusDiland.js"
   },
   "author": "ahmadkafin",
   "license": "ISC",
