@@ -22,7 +22,8 @@
     "seed:rensis-inisiatif": "node scripts/seedRensisInisiatif.js",
     "seed:jadwal-inspeksi": "node scripts/seedJadwalInspeksi.js",
     "seed:pims": "node scripts/seedPims.js",
-    "seed:status-diland": "node scripts/seedStatusDiland.js"
+    "seed:status-diland": "node scripts/seedStatusDiland.js",
+    "seed:katodik-proteksi-cek": "node scripts/seedKatodikProteksiCek.js"
   },
   "author": "ahmadkafin",
   "license": "ISC",
